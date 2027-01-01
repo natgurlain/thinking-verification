@@ -1,0 +1,36 @@
+{
+  "env": "colab",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "vram_gb": 95.0,
+  "sm": "120",
+  "profile": "96GB+ Blackwell (G4 / B200)",
+  "model_id": "Qwen/Qwen4-35B-A3B-FP8",
+  "use_vllm": true,
+  "vllm_max_model_len": 36864,
+  "max_think_tokens": 32768,
+  "genrm_max_tokens": 12288,
+  "caps": [
+    4096,
+    6144,
+    8192,
+    16384,
+    32768
+  ],
+  "n_supergpqa_dev": 250,
+  "n_math_dev": 150,
+  "k_samples": 8,
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "top_k": 20,
+  "close_split_margin": 2,
+  "vllm_concurrency": 6,
+  "allow_no_gpqa_blocklist": false,
+  "drive_backup_active": false,
+  "blocklist_counts": {
+    "gpqa_d": 198,
+    "aime24": 30,
+    "aime25": 30
+  },
+  "gpqa_blocklist_verified": true,
+  "active_max_model_len": 36864
+}

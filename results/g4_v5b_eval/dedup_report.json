@@ -1,0 +1,26 @@
+{
+  "input_count": 685,
+  "retained_count": 670,
+  "excluded_count": 15,
+  "excluded_by_reason": {
+    "ngram_overlap": 11,
+    "jaccard_overlap": 3,
+    "exact_match": 1
+  },
+  "ngram_n": 13,
+  "jaccard_thresh": 0.7,
+  "blocklist_counts": {
+    "gpqa_d": 198,
+    "aime24": 30,
+    "aime25": 30,
+    "run5a_supergpqa_dev": 250,
+    "hendrycks_math_l4_l5": 2538
+  },
+  "final_by_benchmark": {
+    "beyondaime": 100,
+    "supergpqa_hard_test": 250,
+    "omnimath_hard": 120,
+    "ugphysics": 80
+  },
+  "final_total": 550
+}

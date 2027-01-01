@@ -1,0 +1,70 @@
+{
+  "source": "qwen4_pgr_v4_active_results.zip:track1_prosecutor.jsonl",
+  "note": "Prosecutor verdict pairs (v12, v21) on all disagree_n items. None denotes an unparsed/truncated call at max_tokens=3072. All position_bias_fallback items had at least one None call (0 true position-bias splits (1,1)/(2,2) and 0 unanimous overturns (2,1)).",
+  "benchmarks": {
+    "gpqa_diamond": {
+      "disagree_n": 54,
+      "calls": 108,
+      "txt_status": {
+        "confirmed_mv": 8,
+        "position_bias_fallback": 46
+      },
+      "txt_unparsed_calls": 80,
+      "txt_unparsed_pct": 74.1,
+      "txt_fallback_with_none": 46,
+      "txt_pairs": {
+        "(1, 2)": 8,
+        "(1, None)": 3,
+        "(None, None)": 34,
+        "(None, 2)": 6,
+        "(None, 1)": 2,
+        "(2, None)": 1
+      },
+      "py_status": {
+        "confirmed_mv": 9,
+        "position_bias_fallback": 45
+      },
+      "py_unparsed_calls": 80,
+      "py_unparsed_pct": 74.1,
+      "py_fallback_with_none": 45,
+      "py_pairs": {
+        "(1, 2)": 9,
+        "(1, None)": 3,
+        "(None, None)": 35,
+        "(None, 2)": 5,
+        "(None, 1)": 2
+      }
+    },
+    "aime24_25": {
+      "disagree_n": 36,
+      "calls": 72,
+      "txt_status": {
+        "confirmed_mv": 9,
+        "position_bias_fallback": 27
+      },
+      "txt_unparsed_calls": 51,
+      "txt_unparsed_pct": 70.8,
+      "txt_fallback_with_none": 27,
+      "txt_pairs": {
+        "(1, 2)": 9,
+        "(None, None)": 24,
+        "(1, None)": 2,
+        "(None, 2)": 1
+      },
+      "py_status": {
+        "confirmed_mv": 9,
+        "position_bias_fallback": 27
+      },
+      "py_unparsed_calls": 50,
+      "py_unparsed_pct": 69.4,
+      "py_fallback_with_none": 27,
+      "py_pairs": {
+        "(1, 2)": 9,
+        "(None, None)": 23,
+        "(1, None)": 2,
+        "(None, 1)": 1,
+        "(None, 2)": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,283 @@
+{
+  "model_id": "Qwen/Qwen4-35B-A3B-FP8",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "enable_thinking": true,
+  "benchmarks": {
+    "aime24_25": {
+      "n": 60,
+      "cot": 0.7166666666666667,
+      "mv": 0.8666666666666667,
+      "cwsc": 0.8666666666666667,
+      "pass_k": 0.9,
+      "headroom": 0.033333333333333326,
+      "mixed_frac": 0.48333333333333334,
+      "avg_tok": 27771.466666666667,
+      "auroc": {
+        "Logprob-Tail Probe (9 feat)": {
+          "pooled": 0.8559742351046699,
+          "within_q": 0.6064449917898194,
+          "n_mixed": 29,
+          "ece": 0.24216089343692138
+        },
+        "CW-SC P(Yes)": {
+          "pooled": 0.8965432098765432,
+          "within_q": 0.7123973727422003,
+          "n_mixed": 29,
+          "ece": 0.16285894867032763
+        },
+        "Untrained PGR Path": {
+          "pooled": 0.8919699409554482,
+          "within_q": 0.7358271756978653,
+          "n_mixed": 29,
+          "ece": 0.16342915506102146
+        },
+        "Zero-Flush Frozen Probe (1638K)": {
+          "pooled": 0.8743961352657005,
+          "within_q": 0.7079228243021347,
+          "n_mixed": 29,
+          "ece": 0.14552152793662532
+        },
+        "Low-Rank r=8 LoRA (+val Platt)": {
+          "pooled": 0.9247987117552335,
+          "within_q": 0.8045874384236453,
+          "n_mixed": 29,
+          "ece": 0.1288068102826172
+        }
+      },
+      "selection": {
+        "CW-SC Linear": {
+          "acc": 0.8666666666666667,
+          "diff": 0.0,
+          "ci_lo": 0.0,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 0,
+          "mcnemar_p": 1.0
+        },
+        "Frozen Probe (Softmax Log-Odds)": {
+          "acc": 0.85,
+          "diff": -0.016666666666666666,
+          "ci_lo": -0.05,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        },
+        "LoRA Linear (p_path)": {
+          "acc": 0.8666666666666667,
+          "diff": 0.0,
+          "ci_lo": 0.0,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 0,
+          "mcnemar_p": 1.0
+        },
+        "LoRA Softmax Log-Odds": {
+          "acc": 0.85,
+          "diff": -0.016666666666666666,
+          "ci_lo": -0.05,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        },
+        "LoRA + Val Platt": {
+          "acc": 0.8666666666666667,
+          "diff": 0.0,
+          "ci_lo": 0.0,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 0,
+          "mcnemar_p": 1.0
+        }
+      }
+    },
+    "bigcodebench": {
+      "n": 80,
+      "cot": 0.4875,
+      "mv": 0.5375,
+      "cwsc": 0.5375,
+      "pass_k": 0.6375,
+      "headroom": 0.09999999999999998,
+      "mixed_frac": 0.425,
+      "avg_tok": 12060.025,
+      "auroc": {
+        "Logprob-Tail Probe (9 feat)": {
+          "pooled": 0.576956131098871,
+          "within_q": 0.6196078431372549,
+          "n_mixed": 34,
+          "ece": 0.18072818565967802
+        },
+        "CW-SC P(Yes)": {
+          "pooled": 0.577747177624126,
+          "within_q": 0.5488532913165266,
+          "n_mixed": 34,
+          "ece": 0.47205270454287523
+        },
+        "Untrained PGR Path": {
+          "pooled": 0.5591527012773937,
+          "within_q": 0.5451680672268907,
+          "n_mixed": 34,
+          "ece": 0.43839276811340827
+        },
+        "Zero-Flush Frozen Probe (1638K)": {
+          "pooled": 0.627270596507676,
+          "within_q": 0.6113095238095237,
+          "n_mixed": 34,
+          "ece": 0.04769072861707156
+        },
+        "Low-Rank r=8 LoRA (+val Platt)": {
+          "pooled": 0.6285548263604047,
+          "within_q": 0.6079569327731091,
+          "n_mixed": 34,
+          "ece": 0.131918091626696
+        }
+      },
+      "selection": {
+        "CW-SC Linear": {
+          "acc": 0.5375,
+          "diff": 0.0,
+          "ci_lo": -0.0625,
+          "ci_hi": 0.0625,
+          "n10": 4,
+          "n01": 4,
+          "mcnemar_p": 1.0
+        },
+        "Frozen Probe (Softmax Log-Odds)": {
+          "acc": 0.55,
+          "diff": 0.0125,
+          "ci_lo": -0.0375,
+          "ci_hi": 0.0625,
+          "n10": 3,
+          "n01": 2,
+          "mcnemar_p": 1.0
+        },
+        "LoRA Linear (p_path)": {
+          "acc": 0.525,
+          "diff": -0.0125,
+          "ci_lo": -0.0875,
+          "ci_hi": 0.0625,
+          "n10": 4,
+          "n01": 5,
+          "mcnemar_p": 1.0
+        },
+        "LoRA Softmax Log-Odds": {
+          "acc": 0.525,
+          "diff": -0.0125,
+          "ci_lo": -0.0875,
+          "ci_hi": 0.0625,
+          "n10": 4,
+          "n01": 5,
+          "mcnemar_p": 1.0
+        },
+        "LoRA + Val Platt": {
+          "acc": 0.525,
+          "diff": -0.0125,
+          "ci_lo": -0.0875,
+          "ci_hi": 0.0625,
+          "n10": 4,
+          "n01": 5,
+          "mcnemar_p": 1.0
+        },
+        "Behavioral Cluster (Self-Tests)": {
+          "acc": 0.5125,
+          "diff": -0.025,
+          "ci_lo": -0.0625,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 2,
+          "mcnemar_p": 0.5
+        }
+      }
+    },
+    "gpqa_diamond": {
+      "n": 198,
+      "cot": 0.8333333333333334,
+      "mv": 0.8636363636363636,
+      "cwsc": 0.8585858585858586,
+      "pass_k": 0.9343434343434344,
+      "headroom": 0.07070707070707072,
+      "mixed_frac": 0.23737373737373738,
+      "avg_tok": 20532.939393939392,
+      "auroc": {
+        "Logprob-Tail Probe (9 feat)": {
+          "pooled": 0.8032332093887985,
+          "within_q": 0.5746073961499494,
+          "n_mixed": 47,
+          "ece": 0.21968798175742282
+        },
+        "CW-SC P(Yes)": {
+          "pooled": 0.777014582849175,
+          "within_q": 0.5386144883485309,
+          "n_mixed": 47,
+          "ece": 0.10135983253330601
+        },
+        "Untrained PGR Path": {
+          "pooled": 0.7559783871717406,
+          "within_q": 0.5189399696048632,
+          "n_mixed": 47,
+          "ece": 0.09310846075867167
+        },
+        "Zero-Flush Frozen Probe (1638K)": {
+          "pooled": 0.7667848013014176,
+          "within_q": 0.5428951367781155,
+          "n_mixed": 47,
+          "ece": 0.12878038439301243
+        },
+        "Low-Rank r=8 LoRA (+val Platt)": {
+          "pooled": 0.8351411805716942,
+          "within_q": 0.6087006079027355,
+          "n_mixed": 47,
+          "ece": 0.0606383654094836
+        }
+      },
+      "selection": {
+        "CW-SC Linear": {
+          "acc": 0.8585858585858586,
+          "diff": -0.005050505050505051,
+          "ci_lo": -0.015151515151515152,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        },
+        "Frozen Probe (Softmax Log-Odds)": {
+          "acc": 0.8585858585858586,
+          "diff": -0.005050505050505051,
+          "ci_lo": -0.015151515151515152,
+          "ci_hi": 0.0,
+          "n10": 0,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        },
+        "LoRA Linear (p_path)": {
+          "acc": 0.8636363636363636,
+          "diff": 0.0,
+          "ci_lo": -0.015151515151515152,
+          "ci_hi": 0.015151515151515152,
+          "n10": 1,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        },
+        "LoRA Softmax Log-Odds": {
+          "acc": 0.8686868686868687,
+          "diff": 0.005050505050505051,
+          "ci_lo": -0.010101010101010102,
+          "ci_hi": 0.025252525252525252,
+          "n10": 2,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        },
+        "LoRA + Val Platt": {
+          "acc": 0.8636363636363636,
+          "diff": 0.0,
+          "ci_lo": -0.015151515151515152,
+          "ci_hi": 0.015151515151515152,
+          "n10": 1,
+          "n01": 1,
+          "mcnemar_p": 1.0
+        }
+      }
+    }
+  }
+}

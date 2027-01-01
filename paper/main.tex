@@ -1,0 +1,1075 @@
+\documentclass[10pt,letterpaper]{article}
+\input{common_style.tex}
+
+\renewcommand{\shorttitle}{Why Verifiers Rarely Beat Majority Vote on Thinking Models}
+\hypersetup{pdftitle={Why Verifiers Rarely Beat Majority Vote on Thinking Models}}
+
+% Clean paper macros
+\newcommand{\pp}{\,\text{pp}}
+\newcommand{\AUROC}{\operatorname{AUROC}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\Corr}{\operatorname{Corr}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Ind}{\mathbb{I}}
+\newcommand{\BF}{\operatorname{BF}}
+\newcommand{\SNR}{\operatorname{SNR}}
+\newcommand{\logit}{\operatorname{logit}}
+\newcommand{\Bin}{\operatorname{Binomial}}
+
+% Compact plain-English takeaway callout (keeps equations optional for readers)
+\newcommand{\takeaway}[1]{%
+  \par\smallskip\noindent\fcolorbox{black!20}{black!3}{%
+    \parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{%
+      \small\textbf{In plain terms:} #1%
+    }%
+  }\par\smallskip%
+}
+
+\begin{document}
+
+\begin{chinchillahero}
+  {Empirical \& Theoretical Study Across Three Reasoning Models}
+  {Why Verifiers Rarely Beat Majority Vote on Thinking Models:\\
+   Evaluation Traps, Correlated Judges, and Break-Even Boundaries}
+  {Nat Gurlain}
+  {Independent Researcher}
+  {January 2027}
+  {Many reported gains for test-time verifiers shrink or vanish once you score answers \emph{within} each question, match sampling temperature and compute budgets, and check whether judges run out of tokens. In a reproducible empirical note across three open-weight reasoning models, training-free consensus stopping cuts tokens by 35\%--46\% at matched accuracy, same-model judges never significantly beat majority vote, and even our best cross-family pairing remains marginal ($p = 0.0654$) under heavy judge truncation.}
+Reasoning models improve on hard math and science problems by sampling several thinking traces and taking a majority vote.
+Verifiers try to beat majority voting---by stopping early, picking the best trace, or asking a judge to break ties---but standard evaluations easily overstate their gains.
+
+We study three open-weight reasoning models (Qwen4-35B-A3B, Qwen3-32B, and Magistral-24B) across controlled diagnostics and a clean 430-question benchmark.
+We highlight three practical traps: pooling traces across questions mostly measures question difficulty, comparing sampled verifiers against greedy baselines rewards temperature alone, and tight token limits silently block answer flips.
+Notably, our own Qwen4 judging runs still truncate on 60\%--85\% of calls even at a 20k token cap.
+
+For two-order pairwise judging, simple closed-form break-even boundaries show when correlated errors push a judge below majority vote or extra sampling.
+In-sample, the symmetric formula acts as a residual check ($r = 0.940$, MAE $1.13\pp$); in a 15-fold leave-one-dataset-out test, out-of-sample transfer is far weaker ($r = 0.378$ with all four parameters; $r = 0.202$ with judge parameters alone).
+
+Empirically, training-free consensus stopping matches 8-sample majority vote while cutting tokens by 35\%--46\%.
+Same-model judges never significantly beat majority vote.
+Lightweight Qwen4 judging Magistral moves accuracy from $52.09\%$ to $53.72\%$ (9 wins, 2 losses), which is \emph{not significant at 5\%} ($p = 0.0654$) under $60.3\%$ truncation.
+BF16-vs-FP8 checks show $83.3\%$ flip agreement alongside continuous log-odds drift, while discrete accuracy comparisons remain underpowered.
+\end{chinchillahero}
+
+\section{Introduction}
+\label{sec:intro}
+
+A reliable way to boost the accuracy of a reasoning model is remarkably simple: sample several independent thinking traces, read the final answer from each, and pick the most common answer \citep{wang2023selfconsistency}.
+Modern ``thinking'' models trained with reinforcement learning make this approach even stronger, though each trace can run thousands of tokens long \citep{deepseek2025r1}.
+Because generating eight long traces costs eight times the compute, researchers naturally look for \emph{verifiers} that can do better: either stopping early when the answer looks settled, picking the single best trace out of the pool, or calling a judge model to settle disagreements \citep{zhang2024genrm,wang2026pgr}.
+
+In practice, however, verifier results are surprisingly easy to misread.
+A scorer with an impressive pooled AUROC above $0.80$ may mostly be recognizing which questions are easy rather than which reasoning trace is right.
+An active judge compared against greedy decoding (temperature $T = 0$) can take credit for a multi-point jump that really came from sampling diversity.
+And a judge asked to compare two answers in both slot orders often makes the \emph{same} mistake twice---a correlation that silently destroys its advantage over simply generating a few more solutions.
+
+This paper steps back to ask two straightforward questions: \emph{when do standard verifier benchmarks mislead us}, and \emph{when can a pairwise judge mathematically beat majority voting?}
+We combine controlled diagnostic experiments, clean break-even theory, and a locked three-model evaluation across two model families (Qwen and Mistral) and two architectures (a sparse mixture-of-experts model with hybrid linear attention and two pure dense transformers).
+
+\paragraph{Contributions.}
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=*,nosep]
+    \item \textbf{Three concrete evaluation traps (Section~\ref{sec:traps}).}
+    We quantify cross-question difficulty confounding in pooled AUROC (dropping by $0.22$--$0.24$ within questions on GPQA-Diamond, with at least $1 - 1/N$ of pooled pairs crossing questions; cf.\ \citep{simpson1951interpretation}), show how unmatched temperatures inflate apparent gains by $+2.0$ to $+8.3\pp$, and document how tight token limits silently turn generative judges into no-ops ($71\%$--$74\%$ truncated, zero flips)---a trap our own Qwen4 judging runs still encounter at $60\%$--$85\%$ truncation even under a 20k cap.
+    \item \textbf{Simple break-even boundaries for pairwise judges (Section~\ref{sec:theory}).}
+    We derive elementary closed-form break-even rules giving the accuracy and error correlation a two-order judge needs to beat both majority vote (Proposition~\ref{thm:deadzone}) and spending the same compute on extra samples (Proposition~\ref{thm:sc-breakeven}). We also separate two kinds of self-judge sycophancy, compare probability bias against realistic log-odds bias, and quantify how continuous confidence scores remove the hard dead zone.
+    \item \textbf{A clean three-model empirical note and precision audit (Sections~\ref{sec:setup}--\ref{sec:audit}).}
+    On a deduplicated 430-question benchmark across Qwen4-35B-A3B, Qwen3-32B, and Magistral-24B, we confirm that training-free consensus stopping saves $35\%$--$46\%$ of tokens at matched accuracy, same-model judges never significantly beat majority vote, a leave-one-dataset-out check tests how poorly judge parameters generalize across domains ($r = 0.202$--$0.378$ vs.\ $r = 0.940$ in-sample residual check), and BF16-vs-FP8 checks expose continuous log-odds drift behind $83.3\%$ discrete flip agreement.
+\end{enumerate}
+
+\section{Three Evaluation Traps That Fool Verifier Benchmarks}
+\label{sec:traps}
+
+Before running our main three-model study, we ran three targeted diagnostics on Qwen4-35B-A3B (a sparse mixture-of-experts model with 3B active parameters).
+Each diagnostic exposed a recurring trap that makes test-time verification look better on paper than it actually is.
+Full split-by-split legacy tables (including a non-thinking replication of Probability-Guided Reasoning \citep{wang2026pgr}) appear in Appendix~\ref{app:legacy}.
+
+\begin{table}[htbp]
+\centering
+\caption{Summary of early diagnostic traps on Qwen4-35B-A3B (native thinking mode, $8$ samples per question). Full scorer-by-scorer and token-matched tables appear in Appendix~\ref{app:legacy}.}
+\label{tab:traps}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\tblhead Benchmark ($n$) & Pooled $\to$ Within-Q AUROC & Greedy $\to$ $T{=}0.6$ & Early Stop vs.\ MV@8 & Judge Flips (Cut Off) \\
+\midrule
+GPQA-Diamond (198) & $-0.224$ to $-0.238$ & $+2.0\pp$ & $86.4\%$ vs.\ $86.4\%$ & $0$ ($74.1\%$ cut off) \\
+AIME 24+25 (60)    & $-0.120$ to $-0.250$ & $+8.3\pp$ & $86.7\%$ vs.\ $86.7\%$ & $0$ ($70.8\%$ cut off) \\
+BigCodeBench (80)  & $-0.029$ to $+0.043$ & ---       & ---                    & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Trap 1: Pooled AUROC Measures Question Difficulty, Not Trace Quality}
+\label{sec:trap1}
+
+When we evaluate a verifier on 8 thinking traces per question, the standard shortcut is to pool all $8N$ traces into one list and compute a single AUROC \citep{hanley1982auroc}.
+That number looks encouraging---often $0.76$ to $0.93$---but it answers the wrong question.
+At test time, you never choose between a trace from an easy question and a trace from a hard question.
+You only choose among traces written for the \emph{same} question, and only on \emph{mixed} questions where some traces are right and some are wrong.
+
+Figure~\ref{fig:pooled-vs-withinq} shows what happens when we score five very different verifiers on the same thinking traces---untrained confidence, self-rated \texttt{P(Yes)}, a linear probe on frozen hidden states, a 9-feature tail log-probability probe, and a calibrated low-rank adapter (LoRA) verifier trained with Platt scaling (logistic calibration) \citep{platt1999probabilistic}.
+On GPQA-Diamond \citep{rein2024gpqa} ($47$ mixed questions out of $198$), \emph{every single verifier drops by an almost identical $0.224$ to $0.238$ AUROC}.
+Untrained confidence falls from $0.756$ down to $0.519$ (barely above a coin flip), and passive re-ranking ties 8-sample majority vote on every benchmark ($p = 1.0$).
+By contrast, BigCodeBench \citep{zhuo2024bigcodebench} shows almost no drop ($-0.029$ to $+0.043$), strongly indicating this collapse is caused by dataset structure rather than a software bug.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig1_pooled_vs_withinq.pdf}
+\caption{Pooled AUROC versus within-question AUROC across five verifier methods on Qwen4-35B-A3B in native thinking mode (8 samples per question). On GPQA-Diamond, every method loses $0.224$--$0.238$ AUROC once evaluated strictly within mixed questions. BigCodeBench acts as a negative control with weak cross-question difficulty signals and almost no gap.}
+\label{fig:pooled-vs-withinq}
+\end{figure}
+
+Why did five completely different methods drop by almost the same amount?
+Two short results explain it completely (full notation and proofs are in Appendix~\ref{app:proofs}).
+
+Consider $N$ questions, each with $k$ sampled traces.
+Let $p_q$ be the fraction of right traces on question $q$, let $\bar{p}$ be the average across questions, and let $\sigma_p^2$ be the variance of $p_q$ across questions.
+Define $R^2_{\mathrm{diff}} \equiv \sigma_p^2 / [\bar{p}(1 - \bar{p})] \in [0, 1]$ to measure how sharply questions split into ``easy'' and ``hard.''
+
+\takeaway{Standard pooled AUROC mixes two different tasks: telling easy questions from hard questions, and picking the right attempt among multiple attempts on the \emph{same} question. Because almost every pair of attempts comes from \emph{different} questions (at least $197/198 = 99.5\%$ on a 198-question benchmark), pooled AUROC is almost entirely a cross-question score and barely measures whether a verifier helps you choose an answer.}
+
+\begin{proposition}[Pooled AUROC Is Dominated by Cross-Question Pairs]
+\label{prop:auroc-decomp}
+Assume $N \ge 2$, $0 < \bar{p} < 1$, and at least one mixed question ($0 < p_q < 1$).
+Then pooled AUROC is a weighted average of pair-weighted within-question AUROC and between-question AUROC:
+\begin{equation}
+\label{eq:auroc-decomp}
+\AUROC_{\mathrm{pool}} = \alpha\,\AUROC_{\mathrm{within}}^{(w)} + (1 - \alpha)\,\AUROC_{\mathrm{between}},
+\end{equation}
+where the weight on same-question pairs satisfies
+\begin{equation}
+\label{eq:alpha-bound}
+\alpha = \frac{1 - R^2_{\mathrm{diff}}}{N} \le \frac{1}{N}.
+\end{equation}
+\end{proposition}
+
+\noindent\emph{Proof sketch.} Out of $N^2$ ordered question pairs, only $N$ lie on the diagonal (same question), and unequal question pass rates eliminate even more same-question pairs. The exact derivation---plus how the unweighted question-macro mean relates to $\AUROC_{\mathrm{within}}^{(w)}$---is in Appendix~\ref{app:proofs}.
+
+On GPQA-Diamond ($N = 198$), Proposition~\ref{prop:auroc-decomp} guarantees $\alpha \le 1/198 = 0.505\%$: \emph{at least $99.5\%$ of all pairs scored by pooled AUROC compare different questions}.
+On AIME 24+25 ($N = 60$), at least $98.3\%$ of pairs cross questions.
+Even sampling more traces per question cannot break the $1/N$ ceiling.
+
+\takeaway{A useless verifier that only guesses how hard a question is---giving the exact same score to every attempt on that question---breaks ties no better than a coin flip inside any question. Yet it still earns a high pooled AUROC whenever easy questions get higher scores than hard questions, which explains why five different verifiers all collapsed by about $0.23$ on GPQA-Diamond.}
+
+\begin{proposition}[Pure Difficulty-Proxy Mirage]
+\label{prop:difficulty-proxy}
+Suppose a verifier outputs a question-only score that is constant across all traces of question $q$ and strictly increases with question pass rate $p_q$.
+Then its within-question AUROC equals exactly $0.50$ on every mixed question (zero selection value), yet its between-question AUROC satisfies $\AUROC_{\mathrm{between}} > 0.50$ whenever $\sigma_p^2 > 0$.
+In the extreme case where half of questions are always right ($p_q = 1$) and half are always wrong ($p_q = 0$), $\AUROC_{\mathrm{between}} = \AUROC_{\mathrm{pool}} = 1.0$.
+\end{proposition}
+
+\noindent\emph{Proof sketch.} Every within-question pair ties and scores $\frac{1}{2}$, whereas cross-question pairs systematically rank easier questions above harder ones (Appendix~\ref{app:proofs}).
+
+Notice this also explains the difference between GPQA-Diamond and BigCodeBench in Figure~\ref{fig:pooled-vs-withinq}: the gap equals $(1 - \alpha)(\AUROC_{\mathrm{between}} - \AUROC_{\mathrm{within}}^{(w)})$, so it is large whenever scores track question difficulty well, and near zero when they do not.
+Even \emph{within} a question, a verifier can still cheat by rewarding shorter traces (wrong thinking traces often ramble or loop).
+Reporting \emph{trace-length-only} within-question AUROC alongside every verifier score is therefore mandatory (Section~\ref{sec:results}).
+
+\subsection{Trap 2: Temperature Mismatch and Weak Stopping Baselines}
+\label{sec:trap2}
+
+Active verifiers are often compared against two unfairly weak baselines: a single greedy answer (temperature $T = 0$), or a fixed budget of 8 samples.
+Figure~\ref{fig:run4-pareto} shows why both comparisons mislead.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig2_run4_pareto.pdf}
+\caption{Accuracy versus average tokens per question on GPQA-Diamond and AIME 24+25 for Qwen4-35B-A3B. Switching from a single greedy try ($T = 0$) to a single sampled try ($T = 0.6$) adds $+2.0\pp$ and $+8.3\pp$ at almost identical token cost. Simple early stopping beats fixed 8-sample voting on tokens, yet sits close to token-matched majority vote.}
+\label{fig:run4-pareto}
+\end{figure}
+
+First, simply changing decoding temperature from $T = 0$ to $T = 0.6$ for a \emph{single} sample raises accuracy by $+2.0\pp$ on GPQA-Diamond ($82.8\% \to 84.8\%$, $+3.6\%$ tokens) and by $+8.3\pp$ on AIME 24+25 ($70.0\% \to 78.3\%$, using $3.8\%$ \emph{fewer} tokens).
+Any multi-sample verifier benchmarked against greedy decoding silently inherits that temperature bonus.
+
+Second, early-stopping methods save substantial tokens compared to fixed 8-sample voting (simple consensus stopping cuts tokens by $42.6\%$ on GPQA-Diamond and $22.4\%$ on AIME 24+25).
+Yet on GPQA-Diamond, simple consensus stopping ($86.4\%$ at $11{,}788$ tokens) differs from \emph{token-matched} 5-sample majority vote ($85.4\%$ at $12{,}886$ tokens) by just $2$ items out of $198$ ($+1.0\pp$, well inside sampling noise).
+Fair evaluations must therefore compare against temperature-matched, token-matched majority vote and against simple exact stopping rules such as \emph{unbeatable-majority stopping} (stopping the moment the runner-up can no longer catch up).
+
+\subsection{Trap 3: Truncated Judges Fail Silently}
+\label{sec:trap3}
+
+In our early debate-style critique diagnostic (yellow squares in Figure~\ref{fig:run4-pareto}), we gave the judge a tight 3{,}072-token output limit on traces that themselves took up to 6{,}144 tokens.
+The judge ran out of tokens before writing a parseable verdict on $80/108$ calls ($74.1\%$) on GPQA-Diamond and $51/72$ calls ($70.8\%$) on AIME 24+25.
+Because incomplete calls safely fall back to the majority answer, the judge produced \emph{zero realized answer flips} on either benchmark.
+Without explicitly auditing truncation rates, such a run looks like a functioning judge whose accuracy merely ties early stopping.
+(Even in our non-thinking replication of PGR \citep{wang2026pgr}, passive selection never recovered an answer absent from the sampled pool on open-ended math; see Appendix~\ref{app:legacy}.)
+
+\section{Theory: When Can a Pairwise Judge Beat Majority Vote?}
+\label{sec:theory}
+
+Even if you avoid all three evaluation traps, a pairwise judge comparing the top two candidate answers $(a_1, a_2)$ still faces two hard bars:
+(1) beating the current majority leader $a_1$, and
+(2) beating the alternative of spending the exact same compute on $m$ \emph{extra} samples whenever the first $k$ samples disagree.
+This section gives the exact phase boundaries in plain terms.
+
+\paragraph{Roadmap and core notation.}
+We move in three steps: (i) how strong the majority leader's head start is (Section~\ref{sec:eb-prior}), (ii) how position-swapped judging behaves when its two calls are correlated (Sections~\ref{sec:4cell}--\ref{sec:thm1}), and (iii) when drawing extra samples beats calling a judge at all (Section~\ref{sec:thm2}). Table~\ref{tab:notation} collects the six core symbols used throughout the main text.
+
+\begin{table}[htbp]
+\centering
+\caption{Core symbols for the pairwise-judge theory. Full general-$b$ extensions and proofs are in Appendix~\ref{app:proofs}.}
+\label{tab:notation}
+\small
+\begin{tabular}{@{}lp{0.72\linewidth}@{}}
+\toprule
+\tblhead Symbol & Plain-English Meaning \\
+\midrule
+$\pi$ (also $\pi_{\mathrm{top2}}$) & Probability that the majority leader $a_1$ is right, given the true answer is in $\{a_1, a_2\}$. \\
+$s_{\mathrm{top2}}$ & Top-2 coverage: probability that the true answer is one of the two contenders $\{a_1, a_2\}$. \\
+$p_j$ & Single-call judge accuracy (how often one judge call picks the right answer). \\
+$\rho$ & Swapped-order error correlation ($\rho_{12,21}$): how often the two swapped prompt orders $(a_1, a_2)$ and $(a_2, a_1)$ lean the same way. \\
+$\rho_{\mathrm{JG}}$ & Judge--generator sycophancy (echoing the generator's majority answer). \\
+$m$ & Number of extra samples you could generate with the compute spent on two judge calls. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The Leader's Head Start (Empirical-Bayes Prior)}
+\label{sec:eb-prior}
+
+Suppose $k$ independent traces give the leader $a_1$ a vote count $c_1$ and the runner-up $a_2$ a vote count $c_2$ ($c_1 \ge c_2 \ge 1$, margin $c_1 - c_2$).
+Each trace is correct with some question-specific latent accuracy $r \in [0, 1]$ drawn from a benchmark distribution $f(r)$.
+
+\takeaway{When $k$ sampled answers split between a leader and a runner-up, the vote margin tells you how likely the leader is already right---the bigger the lead, the higher the bar a judge must clear to overturn it. Assuming only two possible answers is the toughest conservative test for a judge when there are really many wrong answers, because scattered distractors make a plurality lead even more reliable.}
+
+\begin{lemma}[Empirical-Bayes Top-2 Prior]
+\label{lem:eb-prior}
+Under a binary answer model (with random tie-breaking), the probability that the leader $a_1$ is right given $(c_1, c_2)$ and true answer $a^* \in \{a_1, a_2\}$ is
+\begin{equation}
+\label{eq:eb-prior}
+\pi(c_1, c_2) = \frac{\int_0^1 r^{c_1}(1-r)^{c_2}\,f(r)\,dr}{\int_0^1 \bigl[r^{c_1}(1-r)^{c_2} + r^{c_2}(1-r)^{c_1}\bigr]\,f(r)\,dr}.
+\end{equation}
+In particular, if all questions share a fixed latent accuracy $r$, a $5$--$4$ split gives $\pi(5, 4) = r$.
+If wrong answers scatter across multiple distractors instead of concentrating on one wrong answer, the leader's true prior only \emph{increases} (Appendix~\ref{app:proofs}).
+\end{lemma}
+
+\noindent\emph{Proof sketch.} The binomial factor $\binom{k}{c_1} = \binom{k}{c_2}$ cancels between the leader-correct and runner-up-correct likelihoods, leaving Bayes' rule over $f(r)$. The multi-distractor extension appears in Appendix~\ref{app:proofs}.
+
+\subsection{Swapped-Order Judging and Correlation}
+\label{sec:4cell}
+
+To remove slot-order bias, we ask the judge twice: once presenting $(a_1, a_2)$ and once presenting $(a_2, a_1)$.
+For a symmetric judge with accuracy $p_j \in [\frac{1}{2}, 1)$ and zero probability-space slot bias ($b = 0$ first; general $b$ is in Appendix~\ref{app:proofs}), there are four possible outcomes:
+
+\begin{table}[htbp]
+\centering
+\caption{The four outcomes of asking a fair, unbiased ($b = 0$) judge twice with candidate order swapped, when the majority leader $a_1$ is right. When $a_2$ is right, the first two rows swap.}
+\label{tab:4cell}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\tblhead Outcome (Order 1, Order 2) & Probability if $a_1$ right & Evidence vs.\ $a_1$ & Best Action ($\pi \ge \frac{1}{2}$) \\
+\midrule
+Both pick $a_1$ (unanimous confirm) & $p_j^2 + \rho\,p_j(1 - p_j)$ & Favors $a_1$ & Keep $a_1$ \\
+Both pick $a_2$ (unanimous overturn) & $(1 - p_j)^2 + \rho\,p_j(1 - p_j)$ & Favors $a_2$ & Flip iff strong enough \\
+Split: one picks each (order 1 or 2) & $p_j(1 - p_j)(1 - \rho)$ each & \textbf{Zero (1:1)} & Keep $a_1$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\takeaway{When you ask a fair judge to compare two answers in both orders, a split verdict carries zero useful evidence---no matter how accurate, biased, or self-consistent the judge is---so you should always stick with the majority-vote leader. Only a unanimous reversal can beat majority vote, and its strength shrinks whenever the judge tends to repeat the same decision in both orders.}
+
+\begin{lemma}[Exact Swapped-Order Formula]
+\label{lem:4cell}
+For any symmetric judge (even with valid slot bias $b$ and feasible correlation $\rho$ within the Fr\'{e}chet--Hoeffding envelope \citep{frechet1951tableaux,hoeffding1940masstabinvariante}, shown as the gray impossible region in Figure~\ref{fig:phase-diagram}), both split verdicts have Bayes factor (likelihood ratio) exactly $1$ (zero evidence).
+The probability that the two swapped calls agree is
+\begin{equation}
+\label{eq:pagree-b0}
+P_{\mathrm{agree}} = p_j^2 + (1 - p_j)^2 + 2\rho\,p_j(1 - p_j) \qquad (b = 0).
+\end{equation}
+Full biased formulas, exact Fr\'{e}chet--Hoeffding bounds, and Bayes factors are in Appendix~\ref{app:proofs}.
+\end{lemma}
+
+\subsection{Why Self-Judging Fails: Two Kinds of Sycophancy}
+\label{sec:sycophancy}
+
+\takeaway{When a model judges its own answers, it can fail in two different ways: \emph{blind echoing} (rubber-stamping the majority answer regardless of order) shrinks your potential gain linearly without changing the correlation cutoff, whereas \emph{shared blind spots} (being fooled by the same wrong reasoning as the generator) specifically ruin error-catching when the leader is wrong and make naive overrule rules lose accuracy. Both mechanisms motivate judging with a \emph{different}, stronger model.}
+
+\begin{proposition}[Two Mechanisms of Judge--Generator Sycophancy]
+\label{prop:sycophancy}
+Let $p_j^{(1)}$ be judge accuracy when the leader $a_1$ is right and $p_j^{(2)}$ when $a_1$ is wrong.
+\begin{enumerate}[label=(\alph*),leftmargin=*,nosep]
+    \item \textbf{Blind-echo sycophancy.} If with probability $\rho_{\mathrm{JG}} \in [0, 1)$ the judge blindly echoes $a_1$ in both orders and otherwise acts as a symmetric judge, its accuracy falls to $p_j - \rho_{\mathrm{JG}}(p_j - \frac{1}{2})$ and the optimal gain over majority vote shrinks linearly by $(1 - \rho_{\mathrm{JG}})$, leaving the non-echoing correlation cutoff $\rho^*$ unchanged.
+    \item \textbf{Shared-blind-spot sycophancy.} If the generator's mistake fools the judge so that $p_j^{(2)} < p_j^{(1)}$ (with no echoing when $a_1$ is right), unanimous overturns earn strictly less than the symmetric formula calibrated on $p_j^{(1)}$ predicts---and can turn harmful under a naive threshold (exact monotonicity conditions and proof in Appendix~\ref{app:proofs}).
+\end{enumerate}
+\end{proposition}
+
+\subsection{Proposition 4: The Dead-Zone Boundary vs.\ Majority Vote}
+\label{sec:thm1}
+
+\takeaway{A judge beats majority vote only when its accuracy advantage over a coin flip outweighs the majority leader's head start times how often the judge's two swapped calls agree. Once the judge's two calls become too correlated---even for a fairly accurate judge---every unanimous reversal does more harm than good, so the best policy is to ignore the judge entirely (the \textbf{Dead Zone}).}
+
+\begin{proposition}[Dead-Zone Phase Boundary vs.\ Majority Vote]
+\label{thm:deadzone}
+Given a symmetric judge with accuracy $p_j \in [\frac{1}{2}, 1)$, correlation $\rho$, and top-2 prior $\pi \in [\frac{1}{2}, 1]$ (with $a^* \in \{a_1, a_2\}$), the Bayes-optimal rule overturns the leader only on a unanimous reversal when it is strong enough to beat $\pi / (1 - \pi)$.
+Its expected accuracy gain over majority vote is
+\begin{equation}
+\label{eq:delta-mv}
+\Delta_{\mathrm{vs\,MV@}k} = \left[\left(p_j - \frac{1}{2}\right) - \left(\pi - \frac{1}{2}\right) P_{\mathrm{agree}}\right]_+,
+\end{equation}
+where $[x]_+ = \max(0, x)$.
+For $\pi > \frac{1}{2}$ and unbiased calls ($b = 0$), the judge falls into the \textbf{Dead Zone} ($\Delta_{\mathrm{vs\,MV@}k} = 0$) if and only if $\rho \ge \rho^*$, where
+\begin{equation}
+\label{eq:rho-star}
+\rho^*(p_j, \pi, 0) = \frac{(1 - \pi)p_j^2 - \pi(1 - p_j)^2}{(2\pi - 1)\,p_j(1 - p_j)} = \frac{\Delta_{\mathrm{indep}}}{(2\pi - 1)\,p_j(1 - p_j)},
+\end{equation}
+with $\Delta_{\mathrm{indep}}$ denoting the gain at $\rho = 0$.
+An independent swapped judge ($\rho = 0$) escapes the dead zone only if $p_j > p_j^{(0)}(\pi) \equiv \sqrt{\pi}/(\sqrt{\pi} + \sqrt{1 - \pi})$.
+(The general biased formula for $b \neq 0$ and the full proof appear in Appendix~\ref{app:proofs}.)
+\end{proposition}
+
+\noindent\textbf{Clipped optimal rule vs.\ unclipped diagnostic.}
+Equation~\eqref{eq:delta-mv} is \emph{clipped at zero} because an optimal decision rule simply abstains instead of losing accuracy.
+In our experiments (Figure~\ref{fig:three-model}A and Table~\ref{tab:cross-family}), our judge always flips on a unanimous reversal without knowing each item's exact prior.
+To measure both losses and gains across all close votes (including questions where the true answer is outside $\{a_1, a_2\}$), we also track the \emph{unclipped} formula:
+\[
+\widetilde{\Delta}_{\mathrm{Prop\,4}} \equiv s_{\mathrm{top2}}\left[\left(p_j - \frac{1}{2}\right) - \left(\pi - \frac{1}{2}\right) P_{\mathrm{agree}}\right].
+\]
+
+\paragraph{Worked example.}
+Suppose a moderately strong judge ($p_j = 0.70$, unbiased) breaks a typical strong-majority split ($\pi = 0.75$).
+If its two swapped calls were independent ($\rho = 0$), it would agree $58\%$ of the time and gain $+5.5\pp$ over majority vote.
+Yet its critical correlation is $\rho^* = \frac{0.25(0.49) - 0.75(0.09)}{0.50(0.70)(0.30)} = \mathbf{0.524}$.
+If the judge leans the same way in both orders with $\rho \ge 0.524$, it lands squarely in the dead zone---it should simply be ignored.
+And even at $\rho = 0$, a judge needs $p_j > 0.634$ just to break even against a $75\%$ leader.
+
+\paragraph{Logit bias and continuous scores (summary).}
+Two practical subtleties follow directly (formal statements and proofs in Appendix~\ref{app:proofs}).
+First, real neural judges have additive slot bias in \emph{log-odds} ($\beta_{\mathrm{logit}}$), not probability ($b$): at $\rho = 0$, $\beta_{\mathrm{logit}}$ cancels out of the unanimous-reversal likelihood ratio entirely, so slot bias mostly wastes judge calls on uninformative splits rather than distorting the cutoff. We therefore report slot bias as $\beta_{\mathrm{logit}}$ throughout.
+Second, reading the judge's continuous top-20 verdict log-odds instead of forcing a binary vote cancels slot bias automatically and raises effective signal-to-noise ratio to
+\begin{equation}
+\label{eq:snr-cont}
+\SNR_{\mathrm{swap}}^2 = \frac{2}{1 + \rho_{\mathrm{cont}}}\left(\frac{\mu}{\sigma}\right)^2,
+\end{equation}
+where $\mu$ is the judge's mean correct log-odds signal, $\sigma$ is its single-call standard deviation, and $\rho_{\mathrm{cont}}$ is the correlation between the two continuous scores. This removes the hard dead zone in theory (Corollary~\ref{cor:logprobs}, Appendix~\ref{app:proofs}), though practical gains still fade quickly when $\SNR_{\mathrm{swap}}$ is small.
+
+\subsection{Proposition 5: Break-Even vs.\ Spending the Compute on Extra Samples}
+\label{sec:thm2}
+
+Figure~\ref{fig:phase-diagram} illustrates the full picture: beating majority vote is \emph{not} enough if spending the same compute on $m$ fresh samples whenever votes disagree beats the judge.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig3_phase_diagram.pdf}
+\caption{Exact theoretical phase boundaries (no empirical data plotted; unbiased judge, $b = 0$). \textbf{A:} Against majority vote with a $75\%$ leader prior, correlations above the red curve land in the dead zone. \textbf{B:} Against drawing $4$ extra samples on a $5$--$4$ vote ($r = 0.60$), the yellow region beats MV@9 yet loses to MV@13.}
+\label{fig:phase-diagram}
+\end{figure}
+
+\takeaway{Simply beating majority vote is not enough, because the compute spent on two judge calls could instead generate $m$ more independent solutions whenever the initial votes disagree. A judge truly wins only if its gain clears what those $m$ extra samples would gain---both by breaking close ties and by occasionally pulling in the right answer from outside the top two---creating the middle yellow zone in Figure~\ref{fig:phase-diagram}B.}
+
+\begin{proposition}[Break-Even vs.\ Split-Gated Extra Sampling]
+\label{thm:sc-breakeven}
+On a split $(c_1, c_2)$ with top-2 coverage $s_{\mathrm{top2}} > 0$, let $\Delta_{\mathrm{SC}}$ be the expected top-2 gain from drawing $m$ extra independent samples, and let $\Delta_{\mathrm{out}}(m) \ge 0$ be their bonus from recovering a correct answer outside $\{a_1, a_2\}$.
+A symmetric judge restricted to $\{a_1, a_2\}$ strictly beats split-gated extra sampling $\mathrm{MV@}(k + m)$ if and only if
+\begin{equation}
+\label{eq:sc-breakeven}
+\Delta_{\mathrm{vs\,MV@}k} > \Delta_{\mathrm{SC}} + \frac{\Delta_{\mathrm{out}}(m)}{s_{\mathrm{top2}}}.
+\end{equation}
+Equivalently, whenever $\Delta_{\mathrm{SC}}^{\mathrm{tot}} \equiv s_{\mathrm{top2}}\Delta_{\mathrm{SC}} + \Delta_{\mathrm{out}}(m) \ge 0$ and $\pi > \frac{1}{2}$ (at $b = 0$), the judge must stay below the stricter correlation cutoff
+\begin{equation}
+\label{eq:rho-sc-star}
+\rho < \rho_{\mathrm{SC}}^* \equiv \rho^* - \frac{\Delta_{\mathrm{SC}}^{\mathrm{tot}} / s_{\mathrm{top2}}}{(2\pi - 1)\,p_j(1 - p_j)}.
+\end{equation}
+(If $s_{\mathrm{top2}} = 0$, the judge gains nothing while extra samples gain $\Delta_{\mathrm{out}}(m)$. Full binomial formulas and proof are in Appendix~\ref{app:proofs}.)
+\end{proposition}
+
+\paragraph{Worked 5--4 example (the extra-sampling trap).}
+Suppose a question splits $5$--$4$ with fixed latent accuracy $r = 0.60$ ($s_{\mathrm{top2}} = 1$), two judge calls cost the same as $m = 4$ extra samples (MV@13), and an unbiased judge has $p_j = 0.65$.
+Because $p_j = 0.65 > \pi = 0.60$, this judge \emph{never} enters the MV@9 dead zone.
+Yet MV@13 gains $\Delta_{\mathrm{SC}} = \mathbf{+8.256\pp}$ (full binomial table in Appendix~\ref{app:tables}).
+At $\rho = 0$, the judge gains $+9.55\pp$ and wins by $+1.29\pp$; at $\rho = 0.50$, the judge still beats MV@9 by $+7.275\pp$, yet \emph{loses} to MV@13 by $-0.98\pp$.
+The exact cutoff is $\rho_{\mathrm{SC}}^* = \mathbf{0.284}$.
+If top-2 coverage drops to $0.85$, even an independent judge loses whenever outside-top-2 recovery exceeds $1.10\pp$.
+
+\paragraph{When more sampling hurts (the anti-consensus regime).}
+On very hard problems where a shared misconception keeps per-trace accuracy below $50\%$ ($r < \frac{1}{2}$), majority voting converges to $0\%$ as you sample more traces.
+In that regime, extra sampling has no long-run ceiling and a genuinely accurate judge with few shared blind spots has no sampling rival: for example, at $r = 0.40$ on a $5$--$4$ split with $p_j = 0.65$ and $\rho = 0$, keeping $a_1$ on splits hits $60.45\%$ ($+20.45\pp$ over MV@9 at $40.0\%$; an oracle-prior judge reaches $69.55\%$).
+
+\section{Experimental Setup and Clean 430-Question Benchmark}
+\label{sec:setup}
+
+To test our theory without tuning on legacy benchmarks, we ran a locked, uniform-FP8 three-model evaluation (with full BF16 KV cache) across two model families and two architecture classes, plus 50-item BF16 precision checks on both dense models.
+
+\begin{table}[htbp]
+\centering
+\caption{Models and locked 430-question benchmark (\texttt{Clean-430}). All primary runs sample $k = 8$ traces per question (thinking cap 16{,}384 tokens, $T = 0.6$) with uniform FP8 weights (per-block FP8 for Magistral) and full BF16 key-value (KV) cache. MoE = mixture-of-experts; BA = BeyondAIME.}
+\label{tab:setup}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\multicolumn{4}{@{}l}{\textbf{Panel A: Models}} \\
+\tblhead Model & Family / Active Size & Weights / KV & Judge Cap \\
+\midrule
+Qwen4-35B-A3B & Qwen MoE + linear attn (3.0B) & FP8 / BF16 & 12k (self), 20k (cross/BA) \\
+Qwen3-32B     & Qwen pure dense (32.8B)       & FP8 / BF16 & 20{,}480 \\
+Magistral-24B & Mistral pure dense (24.0B)    & Blk FP8 / BF16 & 20{,}480 \\
+\midrule
+\multicolumn{4}{@{}l}{\textbf{Panel B: Locked \texttt{Clean-430} Datasets ($n = 430$, deduplicated)}} \\
+\tblhead Dataset & Items & Format & Primary Stress Test \\
+\midrule
+BeyondAIME                & 100 & Competition math (open) & Low top-2 coverage, splits \\
+Omni-MATH Hard \citep{gao2024omnimath} & 120 & Olympiad math (open) & Headroom, extra sampling \\
+SuperGPQA-Hard \citep{du2025supergpqa} & 210 & 10-choice grad.\ STEM & Cross-question AUROC trap \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Data hygiene (one clean suite).}
+Legacy GPQA-Diamond ($n = 198$) and AIME 24+25 ($n = 60$) are kept strictly out of all confirmatory tests.
+For \texttt{Clean-430}, we applied exact 13-gram and fuzzy-Jaccard deduplication against all legacy splits and earlier pilots, then fixed two upstream benchmark flaws before comparing models:
+(1) exact syntax-tree and symbolic (AST/SymPy) equivalence grading lifted Omni-MATH Hard majority vote by $+14.17\pp$ ($50.00\% \to 64.17\%$, zero regressions), and
+(2) we excluded the UGPhysics physics benchmark ($n = 80$, unit/prose gold mismatches) and $40$ HTML-corrupted SuperGPQA-Hard items whose accuracy trailed clean items by $36.82\pp$ ($6/6$ purposively inspected gold keys were demonstrably wrong).
+Full audits and pilot logs appear in Appendix~\ref{app:hygiene}.
+
+\paragraph{Four pre-specified tests (T1--T4).}
+Before analyzing the three-model results, we fixed four concrete tests:
+\begin{enumerate}[label=\textbf{T\arabic*.},leftmargin=*,nosep]
+    \item \textbf{Formula check (in-sample diagnostic + LODO):} How closely does Proposition~\ref{thm:deadzone} match close-vote gains in-sample (a symmetric-model residual check), and how well does it predict gains out-of-sample in a 15-fold leave-one-dataset-out (LODO) check across the three datasets?
+    \item \textbf{Length confound:} Does pooled trace-length AUROC drop sharply once measured within questions on math benchmarks across all three models?
+    \item \textbf{Active judging vs.\ baselines:} Does swapped-order judging beat both 8-sample majority vote (with exact McNemar $p < 0.05$) and split-gated extra sampling \texttt{MV@(8+4)} while keeping truncation under $5\%$?
+    \item \textbf{Cross-family sycophancy:} Does replacing a same-model judge with a judge from a different model family improve accuracy and judge precision?
+\end{enumerate}
+
+\noindent\begin{minipage}{\textwidth}
+\paragraph{Key evaluation definitions.}
+\begin{itemize}[leftmargin=*,nosep]
+    \item \textbf{Simple Consensus Stopping (\texttt{Adapt-C3+Lock}):} A training-free fixed-threshold rule (requiring $c_1 \ge 3$ and lead $c_1 - c_2 \ge 2$, or an uncatchable majority lock) that stops sampling early without any learned verifier.
+    \item \textbf{Compute cost in extra traces ($m_{\mathrm{eq}}$):} Active-parameter FLOPs of two swapped judge calls divided by the active FLOPs of one extra generator trace (captures the cost asymmetry between a 3B-active MoE and a 24B--32B dense model).
+    \item \textbf{Natural-vs-forced gap ($\Delta_{\mathrm{FC}}$):} Difference in close-vote accuracy between the full judge (which uses forced verdict probing if a call truncates) and keeping only naturally completed verdicts.
+    \item \textbf{Unanimous overturn rule:} A judge flips the majority leader only when \emph{both} swapped prompt orders pick the runner-up; split verdicts keep the majority leader (Lemma~\ref{lem:4cell}).
+\end{itemize}
+\end{minipage}
+
+\section{Main Results Across Three Models}
+\label{sec:results}
+
+Tables~\ref{tab:main-3model} and~\ref{tab:cross-family} present the headline results on \texttt{Clean-430}, and Figure~\ref{fig:three-model} plots both the in-sample Proposition~\ref{thm:deadzone} diagnostic and the three-model accuracy comparison.
+Full 3-axis compute accounting, early-stopping variants (\texttt{Maj-Lock}, \texttt{ASC}, \texttt{ESC}), and per-dataset splits are in Appendix~\ref{app:telemetry}.
+
+\begin{table}[htbp]
+\centering
+\caption{Main three-model comparison on locked \texttt{Clean-430} ($n = 430$, $k = 8$ samples, uniform FP8 weights). ``Length AUROC'' shows pure trace length alone (pooled $\to$ within-question). Qwen4 self-judge used a 12k token cap; Qwen3 and Magistral used 20k.}
+\label{tab:main-3model}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\tblhead Model & 1-Try / MV@8 / Any-of-8 & Early Stop (Saved) & +4 Extra & Self-Judge (Cap) & Length AUROC \\
+\midrule
+Qwen4-35B-A3B & 60.90 / \textbf{66.51} / 76.28 & 66.51 ($-40.0\%$) & 66.51 & 67.21$^\dagger$ (12k) & $0.711 \to 0.561$ \\
+Qwen3-32B     & 50.76 / \textbf{55.35} / 67.44 & 55.35 ($-45.9\%$) & 56.05 & 54.65 (20k)           & $0.754 \to 0.633$ \\
+Magistral-24B & 43.40 / \textbf{52.09} / 63.49 & 52.33 ($-34.6\%$) & 53.02 & 53.26 (20k)           & $0.736 \to 0.677$ \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\footnotesize $^\dagger$Full Qwen4 self-judge reaches $67.21\%$ ($5\mathrm{W}/2\mathrm{L}$, $p = 0.453$, $69.4\%$ trunc.); strict $(2,1)$ flip scoring gives $66.98\%$ ($4\mathrm{W}/2\mathrm{L}$, $p = 0.688$; $4\mathrm{W}/1\mathrm{L}$, $p = 0.375$ excluding one prose-suffix duplicate; item-level audit in Appendix~\ref{app:hygiene}). Qwen3 self-judge: $2\mathrm{W}/5\mathrm{L}$ ($p = 0.453$, $12.6\%$ trunc., $20.9\%$ forced). Magistral self-judge: $8\mathrm{W}/3\mathrm{L}$ ($p = 0.227$, $7.4\%$ trunc., $69.9\%$ forced).
+\end{table}
+
+\paragraph{Finding 1: Simple consensus stopping saves 35\%--46\% of tokens at matched accuracy.}
+Across all three models, training-free \texttt{Adapt-C3+Lock} matches 8-sample majority vote (all exact McNemar $p = 1.0$) while cutting generated tokens by $40.0\%$ (Qwen4), $45.9\%$ (Qwen3), and $34.6\%$ (Magistral).
+Simpler stopping baselines (\texttt{Maj-Lock} and \texttt{ASC}) also match majority vote, while more aggressive windowed stopping (\texttt{ESC}) cuts $45\%$--$56\%$ of tokens with slight variance ($\pm 0.7\pp$).
+
+\paragraph{Finding 2: Same-model judges never significantly beat majority vote.}
+None of the three same-model judges clears statistical significance against MV@8 ($p = 0.227$ to $0.453$; see Table~\ref{tab:main-3model}).
+On Qwen3-32B, self-judging actually drops below both MV@8 ($54.65\%$ vs.\ $55.35\%$) and split-gated extra sampling ($56.05\%$), driven by weak accuracy ($p_j = 0.590$, only $0.346$ when the leader is wrong) and strong negative slot bias ($\beta_{\mathrm{logit}} = -2.122$).
+Raising Qwen4's judge limit from 12k to 20k on BeyondAIME-100 alone reduces truncation only modestly ($94.4\% \to 85.2\%$) and leaves self-judging at $69.00\%$ vs.\ $70.00\%$ MV@8 (1W/2L, $p = 1.0$; Appendix~\ref{app:telemetry}).
+
+\begin{table}[htbp]
+\centering
+\caption{Cross-family swapped-order judging (all 20k judge cap, zero duplicate pairs). Each row lists which model generates the answers and which model judges them. ``Cost'' is active-FLOP compute per judged close vote relative to one extra generator trace ($m_{\mathrm{eq}}$).}
+\label{tab:cross-family}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\tblhead Generator $\to$ Judge (Set) & MV@8/+4/Judge & W/L ($p$) & Judge Acc./$\rho$ & Trunc/Cost & Fit vs.\ Actual \\
+\midrule
+Qwen3 $\to$ Magistral (Clean-430) & 55.35 / 56.05 / 54.88 & 3/5 (0.727) & 0.583 / 0.319 & 8.7\% / $1.31\times$ & $-1.31$ / $-1.94\pp$ \\
+Qwen4 $\to$ Magistral (BA-100)    & 70.00 / 72.00 / 71.00 & 2/1 (1.000) & 0.682 / 0.289 & 11.1\% / $16.07\times$ & $+1.48$ / $+3.70\pp$ \\
+Magistral $\to$ Qwen4 (Clean-430) & 52.09 / 53.02 / \textbf{53.72} & \textbf{9/2 (0.0654)} & 0.840 / 0.624 & 60.3\% / $\mathbf{0.44\times}$ & $+5.33$ / $+4.96\pp$ \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\footnotesize ``Fit vs.\ Actual'' compares the unclipped in-sample Proposition~\ref{thm:deadzone} diagnostic $\widetilde{\Delta}_{\mathrm{Prop\,4}}$ against observed close-vote gain over MV@8. Magistral judged by Qwen4 is \textbf{not significant at $\alpha = 0.05$} ($p = 0.0654$, $n = 11$ discordant; percentile bootstrap CI $[+0.23, +3.26]\pp$ is anti-conservative on sparse binary discordance) and fails the $<5\%$ truncation gate ($60.3\%$ cut off, $31.2\%$ natural pairs). Its aggregate $\Delta_{\mathrm{FC}} = 0.00\pp$ masks opposite-sign domain cancellation: BeyondAIME $+5.00\pp$ ($15.0\%$ natural pairs) vs.\ SuperGPQA-Hard $-3.70\pp$ ($40.7\%$ natural pairs). Note low truncation on Magistral-as-judge arms hides heavy forced verdict probing ($59.3\%$--$69.9\%$ forced calls; Appendix~\ref{app:telemetry}).
+\end{table}
+
+\paragraph{Finding 3: Cross-family results are consistent with capability asymmetry, not proof of it.}
+Table~\ref{tab:cross-family} highlights a striking directional contrast.
+Having dense Magistral judge Qwen4 on BeyondAIME-100 costs $16.07\times$ an extra generator trace for a null $+1.0\pp$ gain, and Magistral judging Qwen3 drops slightly below MV@8.
+Reversing the direction---having lightweight Qwen4 judge dense Magistral---costs $0.44\times$ an extra trace and lifts \texttt{Clean-430} from $52.09\%$ to $53.72\%$.
+Still, that gain is \emph{not significant at 5\%} ($p = 0.0654$) and occurs under $60.3\%$ truncation, where aggregate $\Delta_{\mathrm{FC}} = 0.00\pp$ cancels $+5.00\pp$ on BeyondAIME against $-3.70\pp$ on SuperGPQA-Hard.
+This pattern is consistent with an observational hypothesis that \emph{capability asymmetry} matters more than model-family difference alone, though a single non-significant arm ($11$ discordant items) cannot establish that causally.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_three_model_clean430.pdf}
+\caption{Three-model \texttt{Clean-430} summary. \textbf{A:} In-sample symmetric-model diagnostic comparing unclipped $\widetilde{\Delta}_{\mathrm{Prop\,4}}$ against observed close-vote gains across all seven pairs ($r = 0.940$, MAE $1.13\pp$, $7/7$ signs; clipped at zero: $r = 0.886$, MAE $1.79\pp$). Because parameters are estimated on the same close votes, this is an accounting/residual check rather than an out-of-sample test (see text for LODO results). \textbf{B:} Accuracy on \texttt{Clean-430} ($n = 430$) showing token savings from early stopping and the marginal cross-family gain on Magistral judged by Qwen4 ($9\mathrm{W}/2\mathrm{L}$, $p = 0.0654$, not significant at $5\%$).}
+\label{fig:three-model}
+\end{figure}
+
+\paragraph{Finding 4: In-sample residual check is tight, out-of-sample LODO transfer is weak, and length bias generalizes.}
+Across all seven evaluated model-and-judge pairs (Figure~\ref{fig:three-model}A; complete table in Appendix~\ref{app:telemetry}), plugging each arm's own $(s_{\mathrm{top2}}, \pi, p_j, \rho)$ back into Proposition~\ref{thm:deadzone} closely matches its observed close-vote gain ($r = 0.940$, MAE $1.13\pp$, $7/7$ signs; clipped: $r = 0.886$, MAE $1.79\pp$).
+However, this in-sample fit is \emph{nearly an accounting identity}: under the unanimous-reversal rule, the only slack comes from leader-vs-runner-up accuracy asymmetry ($p_j^{(1)} \neq p_j^{(2)}$), slot bias $b$, and the few incomplete pairs.
+
+To run a genuine out-of-sample test without extra GPU compute, we evaluate \textbf{15-fold leave-one-dataset-out (LODO)} transfer directly from the raw per-item verdict JSONLs across all five \texttt{Clean-430} arms (holding out each of BeyondAIME, Omni-MATH Hard, and SuperGPQA-Hard in turn, $n_{\mathrm{close}} = 26$--$54$ per fold; note the 15 folds share the same 3 distinct domains across 5 arms).
+Performance drops sharply out-of-sample: estimating all four parameters on two datasets to predict the third gives Pearson $r = \mathbf{0.378}$, MAE $= \mathbf{3.85\pp}$ ($9/11$ non-zero sign matches); transferring only judge parameters $(p_j, \rho)$ with the held-out dataset's $(s_{\mathrm{top2}}, \pi)$ gives $r = \mathbf{0.202}$, MAE $= \mathbf{6.21\pp}$ ($6/11$ sign matches; clipped at zero: $r = 0.208$, MAE $= 4.99\pp$).
+The reason is straightforward: both $p_j$ and $\rho$ shift substantially across domains (e.g., Qwen3 self-judge accuracy is $0.54$ on BeyondAIME, $0.93$ on Omni-MATH Hard, and $0.50$ on SuperGPQA-Hard).
+Thus, Proposition~\ref{thm:deadzone} is best read as a \emph{local diagnostic rule} requiring target-domain calibration rather than a universal cross-domain predictor.
+
+Pure trace-length AUROC drops within questions on every math benchmark across all three models: on BeyondAIME, by $0.282$ (Qwen4), $0.140$ (Qwen3), and $0.032$ (Magistral); on Omni-MATH Hard, by $0.226$, $0.141$, and $0.147$ (full pooled $\to$ within-question table and CIs in Appendix~\ref{app:telemetry}).
+Both dense models retain stronger overall within-question length correlation on \texttt{Clean-430} ($0.633$ and $0.677$) than the hybrid MoE ($0.561$).
+
+\begin{table}[htbp]
+\centering
+\caption{Verdict scorecard on the four pre-specified tests (Section~\ref{sec:setup}).}
+\label{tab:scorecard}
+\small
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.50\linewidth}@{}}
+\toprule
+\tblhead Test & Verdict & Summary Evidence \\
+\midrule
+T1: Formula check & \textbf{Diagnostic only (weak OOS)} & In-sample residual $r = 0.940$ (MAE $1.13\pp$); 15-fold LODO $r = 0.378$ (all 4 params) / $0.202$ (judge only). \\
+T2: Length confound & \textbf{Confirmed} & Drops on every math split; overall \texttt{Clean-430} falls $0.150 / 0.121 / 0.059$. \\
+T3: Active judging & \textbf{Not passed} & No self-judge beats MV@8; best cross-family arm gives $p = 0.0654$ at $60.3\%$ truncation. \\
+T4: Cross-family & \textbf{Inconclusive (1 arm)} & Only Qwen4 judging Magistral rises ($p_j: 0.786 \to 0.840$, $p = 0.0654$, $n = 11$ discordant). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Precision Check (FP8 vs.\ BF16), Limitations, and Related Work}
+\label{sec:audit}
+
+Because our main three-model study ran in uniform FP8 weights for memory parity on a single 96\,GiB GPU, we audited both dense models against full BF16 precision on 50 BeyondAIME items (2 samples each for generation) and 30 identical FP8 close-vote pairs (for judge parity).
+
+\begin{table}[htbp]
+\centering
+\caption{BF16-vs-FP8 precision check on both dense models (50 BeyondAIME items for generation; 30 close-vote pairs for judging). Full statistics including \texttt{MV@2}, 1-call agreement, and $\rho$ appear in Appendix~\ref{app:telemetry}.}
+\label{tab:bf16-parity}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\tblhead Model & 1-Try Diff ($p$) & Flip Agree & Judge Acc.\ (BF16$\to$FP8) & Log-Odds $r$ & Slot Bias (BF16$\to$FP8) \\
+\midrule
+Qwen3-32B     & $+1.0\pp$ (0.908) & 83.3\% & $0.654 \to 0.500^\dagger$ & 0.618 & $-2.16 \to -2.58$ \\
+Magistral-24B & $+6.0\pp$ (0.227) & 83.3\% & $0.857 \to 0.857^\dagger$ & 0.429 & $-1.15 \to +0.05$ \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\footnotesize $^\dagger$Exact complete mixed-pair denominators: Qwen3 had $13$ complete mixed pairs ($26$ calls) in both precisions ($17/26 \to 13/26$; $\rho: 0.843 \to 0.625$). Magistral had $9$ mixed pairs total, with $7$ complete pairs ($14$ calls) per precision ($6\,y_1 + 1\,y_2$ in BF16 vs.\ $5\,y_1 + 2\,y_2$ in FP8; $12/14$ in both, $\rho = -0.167$).
+\end{table}
+
+Table~\ref{tab:bf16-parity} tells a nuanced story.
+Generation differences stay inside sampling noise (Qwen3: $45.0\% \to 46.0\%$, $95\%$ CI $[-6.0, +8.0]\pp$; Magistral: $33.0\% \to 39.0\%$, CI $[-3.0, +15.0]\pp$), and binary swapped-order flip agreement is $83.3\%$ on both dense models.
+However, \emph{discrete flip agreement masks underlying continuous score sensitivity}: FP8 shows underpowered, non-significant discrete mixed-pair samples on both dense models (Qwen3: $17/26 = 0.654 \to 13/26 = 0.500$, $n = 13$ pairs; Magistral: $12/14 = 0.857$ both, $n = 7$ complete pairs), modest continuous log-odds correlation across all $30$ pairs ($r = 0.618$ Qwen3, $r = 0.429$ Magistral), and a $1.20$-logit slot-bias shift on Magistral ($-1.15 \to +0.05$).
+Researchers comparing quantized judges should therefore audit continuous scores alongside discrete flips, using larger pair counts for accuracy claims.
+
+\paragraph{Limitations.}
+\begin{itemize}[leftmargin=*,nosep]
+    \item \textbf{Judge-cap and timing asymmetry.} Archived Qwen4 \texttt{Clean-430} used a 12k judge cap and decode-only simulated seconds, whereas Qwen3, Magistral, and the Qwen4 BeyondAIME-100 rerun used 20k caps and prompt+completion tokens (full accounting in Appendix~\ref{app:telemetry}).
+    \item \textbf{Heavy truncation and forced-verdict probing.} When Qwen4 judged Magistral, $60.3\%$ of judge calls still truncated at 20k tokens; aggregate $\Delta_{\mathrm{FC}} = 0.00\pp$ hides $+5.00\pp$ on BeyondAIME ($15.0\%$ natural pairs) canceling $-3.70\pp$ on SuperGPQA-Hard ($40.7\%$ natural pairs). Likewise, Magistral-as-judge arms had low truncation ($7.4\%$--$11.1\%$) yet high forced verdict probing ($59.3\%$--$69.9\%$ forced calls, $11.1\%$--$14.6\%$ natural pairs). Truly untruncated, naturally parsed runs could shift outcomes.
+    \item \textbf{Finite statistical power.} With $81$--$141$ close splits per model on \texttt{Clean-430}, detecting a $1$--$2\pp$ accuracy gain reliably is difficult (e.g., $9\mathrm{W}/2\mathrm{L}$ gives $p = 0.0654$).
+    \item \textbf{Single template, single seed, and $k = 8$.} All three-model runs share one prompt template, one sampling seed, and $k = 8$ samples; multi-prompt and multi-seed variance remains unmeasured.
+    \item \textbf{Theory assumptions.} Proposition~\ref{thm:deadzone} uses symmetric $(p_j, \rho, b)$ and Corollary~\ref{cor:logprobs} assumes bivariate Gaussian log-odds; asymmetric self-judging is treated via Proposition~\ref{prop:sycophancy}.
+    \item \textbf{Deferred extensions.} Harder suites (e.g., Humanity's Last Exam \citep{phan2025hle} or MathArena), matched-length summary judges, diff-based judges, and untruncated $>20$k judge budgets remain future work.
+\end{itemize}
+
+\paragraph{Related work.}
+Self-consistency \citep{wang2023selfconsistency} and adaptive early stopping---Dirichlet/Beta \texttt{ASC} \citep{aggarwal2023asc} and windowed \texttt{ESC} \citep{li2024esc}---set the baseline for test-time scaling on math benchmarks \citep{hendrycks2021math,cobbe2021gsm8k,lightman2023lets,wang2024mmlupro}.
+Passive and generative verifiers \citep{zhang2024genrm,wang2026pgr} aim to surpass majority vote, while recent concurrent work studies independent cross-model consensus laws \citep{liu2026jury}, correlated sampling biases \citep{shen2026bias}, attractor collapse under sequential scaling \citep{rance2026attractor}, zero-decode pairwise logit adjustment \citep{hua2026pgla}, equivalence-null testing for fragment grafting \citep{hassan2026ppfg}, internal activation probes \citep{jin2026glassbox}, and thinking-trap restarts \citep{chen2026taar}.
+Our contribution complements these lines by writing down the closed-form break-even boundary for position-swapped \emph{pairwise} judges under within-pair correlation $\rho$, sycophancy $\rho_{\mathrm{JG}}$, and split-gated extra sampling, and testing both its diagnostic fit and its out-of-sample limits.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Test-time verification on thinking models is easy to overestimate and hard to beat fairly.
+Three practical rules follow immediately from our theory and three-model evidence:
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=*,nosep]
+    \item \textbf{Fix the benchmark first.} Always report within-question AUROC alongside trace-length-only AUROC, match decoding temperature across baselines, compare adaptive stopping against token-matched majority vote, and audit judge truncation and upstream gold keys.
+    \item \textbf{Take the free stopping win.} Training-free consensus stopping (fixed thresholds $c_1 \ge 3$, lead $\ge 2$) matches 8-sample majority vote across Qwen4, Qwen3, and Magistral while cutting generated tokens by $35\%$--$46\%$.
+    \item \textbf{Do not deploy a correlated self-judge blindly.} Measure $(p_j, \rho)$ before trusting pairwise judging: same-model judges never significantly beat majority vote in our study, and even a stronger, cheaper cross-family judge must still be checked for truncation, statistical significance, and continuous quantization drift.
+\end{enumerate}
+
+In short, majority voting with simple consensus stopping remains an unexpectedly tough baseline.
+Making active verification win reliably will require either markedly stronger asymmetric judges that finish cleanly within budget, or genuinely new signals that avoid repeating the generator's own errors.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+
+\section{Legacy Diagnostic Reference Tables}
+\label{app:legacy}
+
+For full transparency, Table~\ref{tab:crosswalk} maps legacy internal campaign identifiers to the descriptive names used in the main text, and Tables~\ref{tab:run2}--\ref{tab:run4} preserve every archived measurement from Qwen4-35B-A3B without modification.
+
+\begin{table}[h]
+\centering
+\caption{Crosswalk between descriptive study names in the main text and archived JSON folders.}
+\label{tab:crosswalk}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+\tblhead Main-Text Name & Legacy ID & Archived Artifact Path \\
+\midrule
+Non-thinking replication & Run 2 & \texttt{results/g4\_run2/} \\
+Passive-verifier diagnostic & Run 3 & \texttt{results/g4\_v3\_diag/v3\_metrics.json} \\
+Truncated debate diagnostic & Run 4 & \texttt{results/g4\_v4\_active/v4\_metrics.json} \\
+Thinking-budget pilot ($n=400$) & Run 5A (DEV) & \texttt{results/g4\_v5\_dev/} \\
+Main Qwen4 evaluation ($n=550/470$) & Run 5B & \texttt{results/g4\_v5b\_eval/v5b\_regraded\_summary.json} \\
+3-model \texttt{Clean-430} suite & G4 Master P1 & \texttt{results/g4\_master/G4\_PAPER1\_COMPLETE\_SUMMARY.json} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Archived Run~2 results: non-thinking PGR reproduction on Qwen4-35B-A3B ($k = 8$, all five audited splits). Expected Calibration Error (Ans ECE, Path ECE) and Path AUROC are logged at the variant level ($\tau = 0.70$ row); OOF denotes out-of-fold calibration. True absent recovery was $0.0\%$ across all five splits at $\tau = 0.70$ ($1.3\%$ [$2/150$] on 10-choice MMLU-Pro LoRA at $\tau = 0.90$; $0.0\%$ on all open-ended math splits).}
+\label{tab:run2}
+\footnotesize
+\begin{tabular}{llrrrrr}
+\toprule
+\tblhead Benchmark ($n$) & Method & Acc.\ (\%) & Tokens & Ans ECE & Path ECE & Path AUROC \\
+\midrule
+\multirow{6}{*}{MMLU-Pro (150)}
+  & CoT (greedy) & 78.7 & 597 & --- & --- & --- \\
+  & MV@8 & 82.7 & 4{,}799 & --- & --- & --- \\
+  & PGR Untrained ($\tau{=}0.70$) & 83.3 & 2{,}504 & 0.179 & 0.093 & 0.677 \\
+  & PGR Temp-Scaled OOF & 84.0 & 3{,}674 & 0.047 & 0.029 & 0.666 \\
+  & PGR Trained LoRA ($\tau{=}0.70$) & 83.3 & 2{,}091 & 0.115 & 0.084 & 0.766 \\
+  & PGR Trained LoRA ($\tau{=}0.90$) & \textbf{86.0} & 2{,}816 & --- & --- & --- \\
+\midrule
+\multirow{5}{*}{AIME 24+25 (60)}
+  & CoT (greedy) & 53.3 & 1{,}878 & --- & --- & --- \\
+  & MV@8 & 70.0 & 13{,}739 & --- & --- & --- \\
+  & PGR Untrained ($\tau{=}0.70$) & 70.0 & 13{,}109 & 0.163 & 0.211 & 0.676 \\
+  & PGR Temp-Scaled OOF & 68.3 & 13{,}617 & 0.174 & 0.085 & 0.600 \\
+  & PGR Trained LoRA ($\tau{=}0.70$) & 70.0 & 13{,}706 & 0.067 & 0.212 & 0.804 \\
+\midrule
+\multirow{6}{*}{MATH-500 (100)}
+  & CoT (greedy) & 89.0 & 701 & --- & --- & --- \\
+  & MV@8 & \textbf{93.0} & 5{,}301 & --- & --- & --- \\
+  & PGR Untrained ($\tau{=}0.70$) & 86.0 & 3{,}520 & 0.067 & 0.051 & 0.678 \\
+  & PGR Temp-Scaled OOF & 92.0 & 4{,}323 & 0.039 & 0.051 & 0.674 \\
+  & PGR Trained LoRA ($\tau{=}0.70$) & 85.0 & 3{,}444 & 0.098 & 0.056 & 0.774 \\
+  & PGR Trained LoRA ($\tau{=}0.90$) & 91.0 & 3{,}986 & --- & --- & --- \\
+\midrule
+\multirow{6}{*}{MATH-500 L4--5 (40)}
+  & CoT (greedy) & 85.0 & 1{,}099 & --- & --- & --- \\
+  & MV@8 (cf.\ MV@4: 92.5\% at 3{,}900) & 92.5 & 8{,}057 & --- & --- & --- \\
+  & PGR Untrained ($\tau{=}0.70$) & 87.5 & 6{,}419 & 0.069 & 0.051 & 0.687 \\
+  & PGR Temp-Scaled OOF & 92.5 & 7{,}328 & 0.033 & 0.048 & 0.683 \\
+  & PGR Trained LoRA ($\tau{=}0.70$) & 85.0 & 6{,}609 & 0.124$^{\dagger}$ & 0.075 & 0.848 \\
+  & PGR Trained LoRA ($\tau{=}0.90$) & 92.5 & 7{,}448 & --- & --- & --- \\
+\midrule
+\multirow{6}{*}{GSM8K (80)}
+  & CoT (greedy) & 95.0 & 273 & --- & --- & --- \\
+  & MV@8 & \textbf{97.5} & 2{,}060 & --- & --- & --- \\
+  & PGR Untrained ($\tau{=}0.70$) & 91.2 & 1{,}797 & 0.044 & 0.024 & 0.784 \\
+  & PGR Temp-Scaled OOF & 92.5 & 1{,}854 & 0.025 & 0.011 & 0.766 \\
+  & PGR Trained LoRA ($\tau{=}0.70$) & 90.0 & 1{,}103 & 0.029 & 0.010 & 0.899 \\
+  & PGR Trained LoRA ($\tau{=}0.90$) & 93.8 & 1{,}388 & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\footnotesize $^{\dagger}$On MATH-500 L4--5, training an $r{=}32$ ($\alpha{=}128$) LoRA verifier on 600 items raised Path AUROC to $0.848$ yet worsened Ans ECE ($0.069 \to 0.124$), causing premature stopping at $\tau = 0.70$. On MMLU-Pro, LoRA ($\tau{=}0.90$) beat token-matched MV@5 ($83.3\%$ at $2{,}971$ tokens) by $+2.7\pp$ ($-41.3\%$ vs.\ MV@8). On non-thinking MMLU-Pro, MV@1 was $76.7\% <$ greedy CoT $78.7\%$ (opposite sign to thinking mode). On GSM8K, non-thinking MV@1 already hit $97.5\%$ at $264$ tokens vs.\ greedy CoT $95.0\%$ at $273$ tokens. On MATH-500, MV@4 hit $92.0\%$ at $2{,}586$ tokens.
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Archived Run~3 results: native thinking mode (\texttt{max\_think=6144}, $k = 8$) on Qwen4-35B-A3B. CW-SC denotes confidence-weighted self-consistency; ECE denotes expected calibration error. Exact McNemar tests yield $p = 1.0$ across all logged continuous/probe/LoRA comparisons ($p = 0.50$ for Behavioral Cluster on BigCodeBench).}
+\label{tab:run3}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrc}
+\toprule
+\tblhead Split ($n, n_{\mathrm{mix}}$) & Verifier & Pooled & Within-Q & $\Delta_{\mathrm{AUROC}}$ & ECE & Passive Sel.\ vs.\ MV@8 \\
+\midrule
+\multirow{6}{*}{GPQA-D ($198, 47$, 23.7\%)}
+  & Untrained PGR Path & 0.756 & 0.519 & $-0.237$ & 0.093 & --- \\
+  & CW-SC P(Yes)$^{\ddagger}$ & 0.777 & 0.539 & $-0.238$ & 0.101 & 85.9\% ($-0.5\pp$, $p{=}1.0$) \\
+  & Frozen Probe (1{,}638K)$^{\ddagger}$ & 0.767 & 0.543 & $-0.224$ & 0.129 & 85.9\% ($-0.5\pp$, $p{=}1.0$) \\
+  & Logprob-Tail (9 feat) & 0.803 & 0.575 & $-0.229$ & 0.220 & --- \\
+  & $r{=}8$ LoRA + Val Platt$^{\dagger}$ & 0.835 & 0.609 & $-0.226$ & 0.061 & 86.4\% ($+0.0\pp$, $[-1.5,+1.5]$, $p{=}1.0$) \\
+  & $r{=}8$ LoRA Softmax Log-Odds & --- & --- & --- & --- & 86.9\% ($+0.5\pp$, $[-1.0,+2.5]$, $p{=}1.0$) \\
+\midrule
+\multirow{6}{*}{AIME 24+25 ($60, 29$, 48.3\%)}
+  & Untrained PGR Path & 0.892 & 0.736 & $-0.156$ & 0.163 & --- \\
+  & CW-SC P(Yes)$^{\ddagger}$ & 0.897 & 0.712 & $-0.184$ & 0.163 & 86.7\% ($+0.0\pp$, $p{=}1.0$) \\
+  & Frozen Probe (1{,}638K)$^{\ddagger}$ & 0.874 & 0.708 & $-0.166$ & 0.146 & 85.0\% ($-1.7\pp$, $[-5.0,+0.0]$, $p{=}1.0$) \\
+  & Logprob-Tail (9 feat) & 0.856 & 0.606 & $-0.250$ & 0.242 & --- \\
+  & $r{=}8$ LoRA + Val Platt & 0.925 & 0.805 & $-0.120$ & 0.129 & 86.7\% ($+0.0\pp$, $p{=}1.0$) \\
+  & $r{=}8$ LoRA Softmax Log-Odds & --- & --- & --- & --- & 85.0\% ($-1.7\pp$, $[-5.0,+0.0]$, $p{=}1.0$) \\
+\midrule
+\multirow{6}{*}{BigCodeBench ($80, 34$, 42.5\%)}
+  & Untrained PGR Path & 0.559 & 0.545 & $-0.014$ & 0.438 & --- \\
+  & CW-SC P(Yes)$^{\ddagger}$ & 0.578 & 0.549 & $-0.029$ & 0.472 & 53.8\% ($+0.0\pp$, $[-6.3,+6.3]$, $p{=}1.0$) \\
+  & Frozen Probe (1{,}638K)$^{\ddagger}$ & 0.627 & 0.611 & $-0.016$ & 0.048 & 55.0\% ($+1.3\pp$, $[-3.8,+6.3]$, $p{=}1.0$) \\
+  & Logprob-Tail (9 feat) & 0.577 & 0.620 & $+0.043$ & 0.181 & --- \\
+  & $r{=}8$ LoRA + Val Platt & 0.629 & 0.608 & $-0.021$ & 0.132 & 52.5\% ($-1.3\pp$, $[-8.8,+6.3]$, $p{=}1.0$) \\
+  & Behavioral Cluster (Self-Tests) & --- & --- & --- & --- & 51.3\% ($-2.5\pp$, $[-6.3,+0.0]$, $p{=}0.50$) \\
+\bottomrule
+\end{tabular}}
+\par\smallskip
+\footnotesize $^{\dagger}$Validation CE improved $1.199 \to 0.628$ at step~120 ($0.636$ at step~160). $^{\ddagger}$Selection uses CW-SC Linear and Frozen Probe Softmax Log-Odds. Baselines (CoT@1 / MV@8 / oracle pass@8): GPQA-D $83.3\% / 86.4\% / 93.4\%$; AIME $71.7\% / 86.7\% / 90.0\%$; BigCodeBench $48.8\% / 53.8\% / 63.7\%$.
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Archived Run~4 results: Active-PGR v4 (\texttt{max\_think=6144}, prosecutor \texttt{max\_tokens=3072}, $k = 8$) on Qwen4-35B-A3B, with exact prosecutor truncation counts (\texttt{prosecutor\_truncation\_audit.json}).}
+\label{tab:run4}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrl}
+\toprule
+\tblhead Benchmark ($n$) & Method & Acc.\ (\%) & Tokens & Audit Notes \\
+\midrule
+\multirow{8}{*}{GPQA-D (198, oracle 93.9\%, \texttt{disagree\_n}=54)}
+  & CoT@1 ($T{=}0$) & 82.8 & 2{,}491 & Greedy baseline \\
+  & MV@1 ($T{=}0.6$) & 84.8 & 2{,}580 & $+2.0\pp$ from temperature alone \\
+  & Adapt-OOF $k{=}2$ & 85.9 & 10{,}596 & $-48.4\%$ vs.\ MV@8 ($-0.5\pp$, $p{=}1.0$) \\
+  & MV@5 ($T{=}0.6$) & 85.4 & 12{,}886 & Token-matched SC reference \\
+  & Adapt-C3 (fixed-thr) & \textbf{86.4} & 11{,}788 & $-42.6\%$ vs.\ MV@8; $+1.0\pp$ vs.\ MV@5 (2 items) \\
+  & MV@8 ($T{=}0.6$) & \textbf{86.4} & 20{,}524 & Archived MV@8 \\
+  & Prosecutor (Text, w/ MV / C3) & 85.9 & 22{,}039 / 13{,}304 & $80/108$ ($74.1\%$) unparsed; fallback=46/54; 0 flips \\
+  & Prosecutor (Python, \texttt{py\_ran}=40) & 85.9 & 22{,}181 / 13{,}445 & $80/108$ ($74.1\%$) unparsed; fallback=45/54; 0 flips \\
+\midrule
+\multirow{8}{*}{AIME 24+25 (60, oracle 90.0\%, \texttt{disagree\_n}=36)}
+  & CoT@1 ($T{=}0$) & 70.0 & 3{,}472 & Greedy baseline \\
+  & MV@1 ($T{=}0.6$) & 78.3 & 3{,}342 & $+8.3\pp$ from temperature alone ($-3.8\%$ tok) \\
+  & Adapt-OOF $k{=}2$ & 86.7 & 19{,}843 & $-29.4\%$ vs.\ MV@8 ($p{=}1.0$) \\
+  & MV@6 ($T{=}0.6$) & 85.0 & 21{,}160 & Token-matched SC reference \\
+  & Adapt-C3 (fixed-thr) & \textbf{86.7} & 21{,}794 & $-22.4\%$ vs.\ MV@8; $+1.7\pp$ vs.\ MV@6 (1 item) \\
+  & MV@8 ($T{=}0.6$) & \textbf{86.7} & 28{,}088 & Archived MV@8 \\
+  & Prosecutor (Text, w/ MV / C3) & 86.7 & 31{,}329 / 25{,}036 & $51/72$ ($70.8\%$) unparsed; fallback=27/36; 0 flips \\
+  & Prosecutor (Python, \texttt{py\_ran}=35) & 86.7 & 31{,}756 / 25{,}463 & $50/72$ ($69.4\%$) unparsed; fallback=27/36; 0 flips \\
+\bottomrule
+\end{tabular}}
+\par\smallskip
+\footnotesize On both benchmarks, $100\%$ of \texttt{position\_bias\_fallback} items had at least one unparsed/truncated call ($34$ double-\texttt{None} on GPQA-D; $24$ on AIME; $0$ true $(1,1)/(2,2)$ splits; $0$ unanimous overturns). Prosecutor logs $85.9\%$ ($-1$ item vs.\ MV@8 $86.4\%$) because \texttt{\_prosecute\_item} sorted tied top-2 clusters differently from MV@8 on one tied item prior to fallback.
+\end{table}
+
+\section{Complete Proofs and Technical Extensions}
+\label{app:proofs}
+
+\subsection{Proof of Proposition~\ref{prop:auroc-decomp} and Macro-Average Gap}
+Define the tie-aware indicator $\tilde{\Ind}(a, b) = \Ind(a > b) + \frac{1}{2}\Ind(a = b)$, total positives $n_+ = \sum_{q=1}^N k p_q = Nk\bar{p}$, total negatives $n_- = Nk(1 - \bar{p})$, within-question pair count $N_{\mathrm{within}} = k^2 \sum_{q \in \mathcal{Q}_{\mathrm{mix}}} p_q(1 - p_q)$, and between-question pair count $N_{\mathrm{between}} = n_+ n_- - N_{\mathrm{within}} = k^2 \sum_{q \neq q'} p_q(1 - p_{q'})$.
+Splitting the Mann--Whitney double sum over $(q, q')$ into diagonal ($q = q'$) and off-diagonal ($q \neq q'$) terms yields Eq.~\eqref{eq:auroc-decomp} with $\alpha = N_{\mathrm{within}}/(n_+ n_-)$, noting that all-right and all-wrong questions satisfy $p_q(1-p_q) = 0$.
+Since $\sum_{q=1}^N p_q(1 - p_q) = N\bar{p} - N(\bar{p}^2 + \sigma_p^2) = N[\bar{p}(1-\bar{p}) - \sigma_p^2]$ and $n_+ n_- = N^2 k^2 \bar{p}(1-\bar{p})$, dividing gives $\alpha = (1 - R^2_{\mathrm{diff}})/N \le 1/N$.
+The unweighted macro mean $\AUROC_{\mathrm{within}} = \frac{1}{n_{\mathrm{mixed}}}\sum_{q \in \mathcal{Q}_{\mathrm{mix}}}\AUROC_q$ satisfies $\AUROC_{\mathrm{within}}^{(w)} - \AUROC_{\mathrm{within}} = \Cov_{\mathcal{Q}_{\mathrm{mix}}}(p_q(1-p_q), \AUROC_q)/\E_{\mathcal{Q}_{\mathrm{mix}}}[p_q(1-p_q)]$.
+Around latent pass rates $r_q$, finite-$k$ binomial noise inflates expected empirical variance to $\E[\sigma_p^2] = \Var_q(r_q) + \frac{1-1/N}{k}\E_q[r_q(1-r_q)]$, so $\E[\alpha(k)]$ approaches $(1 - R^{2,\mathrm{true}}_{\mathrm{diff}})/N$ from below while remaining $\le 1/N$.
+
+\subsection{Proof of Proposition~\ref{prop:difficulty-proxy}}
+For $s_{q,i} = h(p_q)$ strictly increasing in $p_q$, every within-question pair ties, so $\tilde{\Ind}(s_{q,i}, s_{q,j}) = \frac{1}{2}$ and $\AUROC_q = \frac{1}{2}$.
+For cross-question pairs, rewrite $\tilde{\Ind}(p_q, p_{q'}) = \frac{1}{2} + \frac{1}{2}[\Ind(p_q > p_{q'}) - \Ind(p_q < p_{q'})]$.
+Pairing $(q, q')$ with $(q', q)$ gives
+\[
+\sum_{q \neq q'} p_q(1-p_{q'})\bigl[\Ind(p_q > p_{q'}) - \Ind(p_q < p_{q'})\bigr]
+= \sum_{q \neq q'} \Ind(p_q > p_{q'})(p_q - p_{q'})
+= \frac{1}{2}\sum_{q,q'} |p_q - p_{q'}|.
+\]
+Hence
+\[
+\AUROC_{\mathrm{between}} = \frac{1}{2} + \frac{\sum_{q,q'} |p_q - p_{q'}|}{4\bigl(N^2\bar{p}(1-\bar{p}) - N[\bar{p}(1-\bar{p}) - \sigma_p^2]\bigr)} > \frac{1}{2}
+\]
+whenever $\sigma_p^2 > 0$. When half of questions have $p_q = 1$ and half have $p_q = 0$, $\bar{p} = \frac{1}{2}$, $\sigma_p^2 = \frac{1}{4}$, $N_{\mathrm{between}}/k^2 = N^2/4$, and $\sum_{q,q'}|p_q - p_{q'}| = N^2/2$, giving $\AUROC_{\mathrm{between}} = \AUROC_{\mathrm{pool}} = 1.0$.
+
+\subsection{Proof of Lemma~\ref{lem:eb-prior} and Multi-Distractor Extension}
+Conditional on $r$, observing counts $\{c_1, c_2\}$ yields likelihood $\binom{k}{c_1} r^{c_1}(1-r)^{c_2}$ if $a^* = a_1$ and $\binom{k}{c_2} r^{c_2}(1-r)^{c_1}$ if $a^* = a_2$. Canceling $\binom{k}{c_1} = \binom{k}{c_2}$ and integrating over $f(r)$ yields Eq.~\eqref{eq:eb-prior}.
+More generally, with one exchangeable dominant distractor taking share $\gamma \in (0, 1]$ of wrong traces and remaining distractors diffusing with share $1 - \gamma$ (ignoring the order constraint $c_\ell \le c_2$ for $\ell \ge 3$), canceling $\gamma^{c_2}[(1-\gamma)(1-r)]^{c_{\mathrm{rest}}}$ yields
+\[
+\pi_\gamma(c_1, c_2) = \frac{\int_0^1 r^{c_1}(1-r)^{c_2}\,f(r)\,dr}{\int_0^1 \bigl[r^{c_1}(1-r)^{c_2} + \gamma^{c_1-c_2} r^{c_2}(1-r)^{c_1}\bigr]\,f(r)\,dr} \ge \pi(c_1, c_2),
+\]
+strictly larger whenever $c_1 > c_2$ and $\gamma < 1$. Thus the binary model ($\gamma = 1$) is conservative against overturning.
+
+\subsection{General Biased 4-Cell Formula, Fr\'{e}chet--Hoeffding Bounds, and Proof of Lemma~\ref{lem:4cell}}
+Let $Z_{12} \in \{1, 0\}$ present $(a_1, a_2)$ ($1$ picks slot A $= a_1$) and $Z_{21} \in \{1, 0\}$ present $(a_2, a_1)$ ($1$ picks slot B $= a_1$).
+With additive probability-space slot-A bias $b$ satisfying $|b| < \min(p_j, 1 - p_j)$, marginals under $Y = 1$ ($a^* = a_1$) are $p_+ = p_j + b$ and $p_- = p_j - b$; under $Y = 2$, $\Prob(Z_{12}=0 \mid Y=2) = p_-$ and $\Prob(Z_{21}=0 \mid Y=2) = p_+$.
+Define $V(p_j, b) \equiv \sqrt{p_+(1-p_+)p_-(1-p_-)} = \sqrt{(p_j^2 - b^2)((1-p_j)^2 - b^2)}$.
+From $\Cov(Z_{12}, Z_{21} \mid Y=1) = p_{11} - p_+ p_- = \rho V(p_j, b)$:
+\begin{align*}
+p_{11} &= p_j^2 - b^2 + \rho V(p_j, b), & p_{00} &= (1-p_j)^2 - b^2 + \rho V(p_j, b), \\
+p_{10} &= p_j(1-p_j) + b + b^2 - \rho V(p_j, b), & p_{01} &= p_j(1-p_j) - b + b^2 - \rho V(p_j, b).
+\end{align*}
+By Fr\'{e}chet--Hoeffding bounds $\max(0, p_+ + p_- - 1) \le p_{11} \le \min(p_+, p_-)$, $\rho$ is feasible iff
+\[
+\rho_{\min}(p_j, b) = -\sqrt{\frac{(1-p_j)^2 - b^2}{p_j^2 - b^2}} \;\le\; \rho \;\le\; \sqrt{\frac{(p_j - |b|)(1-p_j-|b|)}{(p_j+|b|)(1-p_j+|b|)}} = \rho_{\max}(p_j, b)
+\]
+for $p_j \ge \frac{1}{2}$ (at $b = 0$: $\rho_{\min} = -(1-p_j)/p_j$, $\rho_{\max} = 1$).
+Under $Y = 2$, $(1,1)$ has probability $p_{00}$, $(0,0)$ has $p_{11}$, and $(1,0),(0,1)$ retain $p_{10}, p_{01}$.
+Hence $\BF(1,0) = \BF(0,1) = 1$, $\BF(1,1) = p_{11}/p_{00} \equiv \Lambda \ge 1$, and $\BF(0,0) = \Lambda^{-1}$ (with $\Lambda = +\infty$ on the boundary $p_{00} = 0$).
+Note $p_{11} - p_{00} = 2p_j - 1$ (both $b^2$ and $\rho V$ cancel) and $P_{\mathrm{agree}} = p_{11} + p_{00} = 1 - 2p_j(1-p_j) - 2b^2 + 2\rho V(p_j, b)$.
+
+\subsection{Proof of Proposition~\ref{prop:sycophancy} (Asymmetric Conditions)}
+Allow class-conditional 4-cell probabilities $p_{uv}^{(y)}$ ($y \in \{1,2\}$), so $\BF(1,1) = p_{11}^{(1)}/p_{00}^{(2)}$, $\BF(0,0) = p_{00}^{(1)}/p_{11}^{(2)}$, $\BF(1,0) = p_{10}^{(1)}/p_{10}^{(2)}$, and $\BF(0,1) = p_{01}^{(1)}/p_{01}^{(2)}$.
+\emph{(a) Blind echo:} With $p_{11}^{(1)} = \rho_{\mathrm{JG}} + (1-\rho_{\mathrm{JG}})p_{11}$, $p_{00}^{(1)} = (1-\rho_{\mathrm{JG}})p_{00}$, $p_{11}^{(2)} = (1-\rho_{\mathrm{JG}})p_{11}$, $p_{00}^{(2)} = \rho_{\mathrm{JG}} + (1-\rho_{\mathrm{JG}})p_{00}$, and splits scaled by $(1-\rho_{\mathrm{JG}})$, balanced accuracy is $p_j - \rho_{\mathrm{JG}}(p_j - \frac{1}{2})$, $\BF(1,0) = \BF(0,1) = 1$, and overturning on $(0,0)$ yields $(1-\rho_{\mathrm{JG}})[(1-\pi)p_{11} - \pi p_{00}]$.
+\emph{(b) Shared blind spots:} Write $h(p;\rho) = p^2 - b^2 + \rho V(p,b)$ and $g(\rho) = (1-\pi)p_{11}^{(2)} - \pi p_{00}^{(1)}$ with $\frac{1}{2} \le p_j^{(2)} < p_j^{(1)} < 1$ and $|b| < 1 - p_j^{(1)}$. Whenever $\partial h/\partial p > 0$ on $[p_j^{(2)}, p_j^{(1)}]$ (automatic at $b=0$ for all $\rho \le 1$, since $\partial h/\partial p = (2p-1)(1-\rho)+1 \ge 1$), $g(\rho) < g_{\mathrm{sym}}(\rho)$. If also $\pi/(1-\pi) > V(p_j^{(2)}, b)/V(p_j^{(1)}, b)$ and $\rho_{\mathrm{sym}}^*$ satisfies the same monotonicity condition (e.g., $b=0$ and $p_j^{(1)} \le \pi$), then $g'(\rho) < 0$ and $g(\rho_{\mathrm{sym}}^*) < 0$, so the asymmetric root satisfies $\rho_{\mathrm{asym}}^* < \rho_{\mathrm{sym}}^*$.
+
+\subsection{General Proposition~\ref{thm:deadzone} (\texorpdfstring{$b \neq 0$}{b != 0}) and Proof}
+For $\pi \ge \frac{1}{2}$, keeping $a_1$ is optimal on $(1,1)$ and on splits ($\BF = 1$). Overturning on $(0,0)$ changes expected accuracy by $(1-\pi)p_{11} - \pi p_{00}$.
+Writing $p_{11} = \frac{1}{2}[P_{\mathrm{agree}} + (2p_j - 1)]$ and $p_{00} = \frac{1}{2}[P_{\mathrm{agree}} - (2p_j - 1)]$ yields Eq.~\eqref{eq:delta-mv}.
+Setting $(p_j - \frac{1}{2}) - (\pi - \frac{1}{2})P_{\mathrm{agree}} = 0$ and substituting $P_{\mathrm{agree}} = 1 - 2p_j(1-p_j) - 2b^2 + 2\rho V(p_j, b)$ gives the general critical correlation
+\[
+\rho^*(p_j, \pi, b) = \frac{p_j(1-p_j) + b^2 - \dfrac{\pi - p_j}{2\pi - 1}}{V(p_j, b)} = \frac{\Delta_{\mathrm{indep}}(p_j, \pi, b)}{(2\pi - 1)V(p_j, b)}.
+\]
+If $p_j > \pi$, then $(2p_j-1)/(2\pi-1) > 1 \ge P_{\mathrm{agree}}$ so $\rho^* > \rho_{\max}$. Setting $b = 0$ gives Eq.~\eqref{eq:rho-star} and $p_j^{(0)}(\pi) = \sqrt{\pi}/(\sqrt{\pi}+\sqrt{1-\pi})$.
+
+\subsection{Probability-Space vs.\ Logit-Space Position Bias}
+Under probability bias $p_\pm = p_j \pm b$ at $\rho = 0$, $\Lambda = (p_j^2 - b^2)/((1-p_j)^2 - b^2)$ rises artificially as $|b|$ grows.
+Under softmax logit bias $p_\pm = \sigma(\mu \pm \beta_{\mathrm{logit}})$ at $\rho = 0$ (with $\mu = \logit(p_j^{\mathrm{unb}})$),
+\[
+\Lambda_{\mathrm{logit}}(\beta_{\mathrm{logit}}) = \frac{\sigma(\mu+\beta_{\mathrm{logit}})\sigma(\mu-\beta_{\mathrm{logit}})}{\sigma(-\mu-\beta_{\mathrm{logit}})\sigma(-\mu+\beta_{\mathrm{logit}})} = e^{2\mu},
+\]
+so $\beta_{\mathrm{logit}}$ cancels identically from $\Lambda$ while shrinking $p_{00} = (1 + 2e^\mu\cosh\beta_{\mathrm{logit}} + e^{2\mu})^{-1}$ exponentially in $|\beta_{\mathrm{logit}}|$.
+
+\subsection{Continuous \texttt{logprobs=20} SNR Corollary and Proof}
+\begin{corollary}[Continuous Verdict Log-Odds Bound]
+\label{cor:logprobs}
+Model oriented top-20 verdict log-odds $(L_{12}, L_{21}) \mid (Y=y)$ as bivariate Gaussian with mean $(s_y\mu + \beta_{\mathrm{logit}},\, s_y\mu - \beta_{\mathrm{logit}})$ ($s_1 = +1, s_2 = -1, \mu > 0$) and covariance $\sigma^2\bigl(\begin{smallmatrix}1 & \rho_{\mathrm{cont}}\\ \rho_{\mathrm{cont}} & 1\end{smallmatrix}\bigr)$.
+Then $S = \frac{1}{2}(L_{12} + L_{21})$ is sufficient for $Y$ (independent of $D = \frac{1}{2}(L_{12} - L_{21})$), achieves $\SNR_{\mathrm{swap}}^2 = \frac{2}{1+\rho_{\mathrm{cont}}}(\mu/\sigma)^2$ (Eq.~\ref{eq:snr-cont}), and for $\pi \in [\frac{1}{2}, 1)$ yields strictly positive Bayes-optimal gain
+\[
+\Delta_{\mathrm{cont}} = (1-\pi)\Phi\!\left(\SNR_{\mathrm{swap}} - \frac{\lambda}{2\SNR_{\mathrm{swap}}}\right) - \pi\Phi\!\left(-\SNR_{\mathrm{swap}} - \frac{\lambda}{2\SNR_{\mathrm{swap}}}\right) > 0,
+\]
+where $\lambda = \log[\pi/(1-\pi)]$ and $\Phi$ is the standard normal cumulative distribution function.
+\end{corollary}
+\begin{proof}
+Compute $\E[S \mid Y=y] = s_y\mu$, $\E[D \mid Y=y] = \beta_{\mathrm{logit}}$, $\Var(S \mid Y) = \frac{1+\rho_{\mathrm{cont}}}{2}\sigma^2$, and $\Cov(S,D \mid Y) = 0$. Joint normality implies independence, so $S$ is sufficient. The log-likelihood ratio (LLR) is $2\mu S / \Var(S \mid Y)$, so overturning iff $S < -\frac{\Var(S \mid Y)}{2\mu}\lambda$ yields $\Delta_{\mathrm{cont}}$ by standardizing $S$ under $Y=2$ and $Y=1$.
+\end{proof}
+
+\subsection{Full Binomial Formulas and Proof of Proposition~\ref{thm:sc-breakeven}}
+Write margin $d = c_1 - c_2 \ge 0$ and posterior $f(r \mid c_1, c_2) \propto [r^{c_1}(1-r)^{c_2} + r^{c_2}(1-r)^{c_1}]f(r)$.
+With $X \sim \Bin(m, r)$ extra votes for the true answer, define
+\begin{align*}
+P_r^+(m, d) &= \Prob(X > (m+d)/2) + \tfrac{1}{2}\Prob(X = (m+d)/2), \\
+P_r^-(m, d) &= \Prob(X < (m-d)/2) + \tfrac{1}{2}\Prob(X = (m-d)/2),
+\end{align*}
+giving exact binary top-2 extra-sampling gain (and a binary-conditioned approximation when $L \ge 3$ distractors compete):
+\[
+\Delta_{\mathrm{SC}}(c_1, c_2, m; f) = \E_{r \sim f(\cdot \mid c_1, c_2)}\!\left[\frac{(1-r)^d}{r^d+(1-r)^d}P_r^+(m,d) - \frac{r^d}{r^d+(1-r)^d}P_r^-(m,d)\right].
+\]
+If $a^* = a_2$, the new margin is $2X - m - d$; if $a^* = a_1$, it is $2X - m + d$. Unconditionally, the judge gains $s_{\mathrm{top2}}\Delta_{\mathrm{vs\,MV@}k}$ while extra sampling gains $\Delta_{\mathrm{SC}}^{\mathrm{tot}} = s_{\mathrm{top2}}\Delta_{\mathrm{SC}} + \Delta_{\mathrm{out}}(m)$. Dividing by $s_{\mathrm{top2}} > 0$ yields Eq.~\eqref{eq:sc-breakeven}; if $\Delta_{\mathrm{SC}}^{\mathrm{tot}} < 0$, the judge wins for all feasible $\rho$; otherwise shifting $\rho^*$ yields $\rho_{\mathrm{SC}}^* = \rho^*(p_j,\pi,b) - \frac{\Delta_{\mathrm{SC}}^{\mathrm{tot}}/s_{\mathrm{top2}}}{(2\pi-1)V(p_j,b)}$ (Eq.~\ref{eq:rho-sc-star} at $b = 0$).
+
+\subsection{Worked Example Verification and Phase-Boundary Lookup Tables}
+\label{app:tables}
+
+Table~\ref{tab:binom-54} verifies the exact $\Bin(4, 0.60)$ calculation for the $5$--$4$ example ($+8.256\pp$). Table~\ref{tab:phase-lookup} tabulates exact dead-zone boundaries at $b = 0$.
+Note how boundary entries behave near $\rho^*$: at $\pi = 0.75, p_j = 0.70, \rho = 0.50$ (just below $\rho^* = 11/21 \approx 0.524$), $\Delta_{\mathrm{vs\,MV@}k} = +0.25\pp$, and at $\pi = 0.90, p_j = 0.85, \rho = 0.50$ (just below $\rho^* = 26/51 \approx 0.510$), it is $+0.10\pp$---both statistically invisible on any $n \le 1{,}000$ benchmark.
+
+\begin{table}[h]
+\centering
+\caption{Exact $\Bin(4, 0.60)$ distribution verifying $\Delta_{\mathrm{SC}}(5, 4, 4; r{=}0.60) = +8.256\pp$ (Proposition~\ref{thm:sc-breakeven}). Since $k + m = 13$ is odd, no ties occur.}
+\label{tab:binom-54}
+\footnotesize
+\begin{tabular}{cccccc}
+\toprule
+\tblhead $X$ (true votes) & $\Prob(X)$ & If $a^* = a_2$: $(a_1, a_2)$ & Helpful? & If $a^* = a_1$: $(a_1, a_2)$ & Harmful? \\
+\midrule
+0 & 0.0256 & (9, 4) & No  & (5, 8) & Yes \\
+1 & 0.1536 & (8, 5) & No  & (6, 7) & Yes \\
+2 & 0.3456 & (7, 6) & No  & (7, 6) & No  \\
+3 & 0.3456 & (6, 7) & Yes & (8, 5) & No  \\
+4 & 0.1296 & (5, 8) & Yes & (9, 4) & No  \\
+\midrule
+\textbf{Sum} & \textbf{1.0000} & \multicolumn{2}{c}{$P^+ = 0.4752$ ($\times 0.40 = 0.19008$)} & \multicolumn{2}{c}{$P^- = 0.1792$ ($\times 0.60 = 0.10752$)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Exact dead-zone boundary lookup values at zero position bias ($b = 0$, $s_{\mathrm{top2}} = 1$). Entries ``$>1$'' beat MV@$k$ for all feasible $\rho$ (though extra sampling may still win, as in the $5$--$4$ example).}
+\label{tab:phase-lookup}
+\footnotesize
+\begin{tabular}{cccccc}
+\toprule
+\tblhead Prior $\pi$ & $p_j^{(0)}(\pi)$ & Judge $p_j$ & $\rho_{\min}(p_j, 0)$ & $\rho^*(p_j, \pi, 0)$ & $\Delta_{\mathrm{vs\,MV@}k}$ ($\rho{=}0 / 0.50$) \\
+\midrule
+\multirow{3}{*}{0.60} & \multirow{3}{*}{0.5505}
+  & 0.55 & $-0.818$ & $-0.010$ & 0.00 / 0.00 \\
+  & & 0.60 & $-0.667$ & $1.000$ & $+4.80\pp$ / $+2.40\pp$ \\
+  & & 0.65 & $-0.538$ & $>1$ & $+9.55\pp$ / $+7.28\pp$ \\
+\midrule
+\multirow{5}{*}{0.75} & \multirow{5}{*}{0.6340}
+  & 0.60 & $-0.667$ & $-0.250$ & 0.00 / 0.00 \\
+  & & 0.65 & $-0.538$ & $0.121$ & $+1.38\pp$ / 0.00 \\
+  & & 0.70 & $-0.429$ & $\mathbf{0.524}$ & $+5.50\pp$ / $+0.25\pp$ \\
+  & & 0.75 & $-0.333$ & $1.000$ & $+9.38\pp$ / $+4.69\pp$ \\
+  & & 0.80 & $-0.250$ & $>1$ & $+13.00\pp$ / $+9.00\pp$ \\
+\midrule
+\multirow{5}{*}{0.90} & \multirow{5}{*}{0.7500}
+  & 0.70 & $-0.429$ & $-0.190$ & 0.00 / 0.00 \\
+  & & 0.75 & $-0.333$ & $0.000$ & 0.00 / 0.00 \\
+  & & 0.80 & $-0.250$ & $0.219$ & $+2.80\pp$ / 0.00 \\
+  & & 0.85 & $-0.176$ & $0.510$ & $+5.20\pp$ / $+0.10\pp$ \\
+  & & 0.90 & $-0.111$ & $1.000$ & $+7.20\pp$ / $+3.60\pp$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Benchmark Hygiene, SymPy Re-Grading, and Pilot Logs}
+\label{app:hygiene}
+
+\paragraph{Thinking-budget pilot (Run~5A DEV, $n = 400$, caps 4K--32K).}
+On Qwen4-35B-A3B ($k = 8$), \texttt{math\_l5} remained flat at MV@8 $86.0\%$ (loop rate $2.4\% \to 4.1\%$) while \texttt{supergpqa\_hard} rose modestly from $66.0\%$ (4K) to $67.2\%$ (16K/32K) as loop rates doubled ($9.0\% \to 18.45\%$).
+Three bugs were caught and fixed before the main evaluation: (i) vLLM's default \texttt{skip\_special\_tokens=True} stripped \texttt{</think>} tags, causing \texttt{forced\_close\_rate=100\%} (fixed via \texttt{skip\_special\_tokens=False} plus a hard pre-flight assertion); (ii) a 1-item grading discrepancy affecting the \texttt{overall} ($n=43$) Run~5A aggregate (\texttt{v5\_dev\_locked\_params.json}: 9W/2L, $p_j = 0.844$, exact McNemar $p = 0.0654$ vs.\ \texttt{strict\_swapped\_audit.json}: 8W/2L, $p_j = 0.839$, $p = 0.109$; both non-significant at $\alpha = 0.05$); and (iii) standardizing \texttt{Adapt-C3+Lock} to $(c_1 \ge 3 \land c_1 - c_2 \ge 2) \lor (c_1 - c_2 > k - t)$.
+
+\paragraph{Full Run~5B Qwen4 evaluation ($n = 550$; Clean~470 vs.\ excluded UGPhysics).}
+Fail-closed 13-gram + fuzzy-Jaccard deduplication filtered $685 \to 670$ candidates and retained $n = 550$ unseen items.
+Exact AST/SymPy equivalence grading recovered $184$ paths ($0 \to 1$, $0$ regressions).
+On SuperGPQA-Hard-Test ($n = 250$), presence of a stray HTML non-breaking space (\texttt{has\_nbsp}, $n = 40$) split accuracy by $36.82\pp$ ($25.62\%$ vs.\ $62.44\%$ \texttt{avg@1}; $32.50\%$ vs.\ $75.24\%$ Oracle@8).
+Purposive manual inspection of $6$ unanimous-wrong items ($4$ \texttt{has\_nbsp}, $2$ \texttt{no\_nbsp}; \path{results/g4_v5b_eval/SUPERGPQA_NBSP_GOLD_AUDIT.md}) confirmed wrong dataset gold keys on $6/6$ where Qwen4 answered right $8/8$ times---an existence proof of upstream corruption (removing those $40$ items yields \texttt{Clean-430}).
+
+\begin{table}[htbp]
+\centering
+\caption{Full archived Run~5B Qwen4-35B-A3B results (\texttt{max\_think=16384}, \texttt{genrm\_max\_tokens=12288}), raw vs.\ symmetric SymPy re-grade (\texttt{results/g4\_v5b\_eval/v5b\_regraded\_summary.json}). Note \texttt{Clean 470} retains the $40$ \texttt{has\_nbsp} SuperGPQA items later removed to form \texttt{Clean-430}.}
+\label{tab:run5b-qwen4}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+\tblhead Benchmark ($n$) & Orig.\ avg@1 & Regr.\ avg@1 & Orig.\ MV@8 & Regr.\ MV@8 & Regr.\ O@8 & MV@8 Tok & Regr.\ C3 (Tok) & MV@(8+2) & MV@(8+4) & GenRM (Nat) \\
+\midrule
+BeyondAIME (100) & 60.38\% & 60.38\% & 70.00\% & 70.00\% & 81.00\% & 91{,}956 & 71.00\% (58{,}297) & 71.00\% & 73.00\% & 71.00\% (70.00\%) \\
+Omni-MATH Hard (120) & 45.73\% & \textbf{58.65\%} & 50.00\% & \textbf{64.17\%} & \textbf{74.17\%} & 76{,}219 & 65.00\% (49{,}037) & 64.17\% & 65.00\% & 65.83\% (65.00\%) \\
+SuperGPQA-Hard (250) & 56.55\% & 56.55\% & 59.60\% & 59.60\% & 68.40\% & 42{,}726 & 58.80\% (22{,}372) & 58.40\% & 58.00\% & 59.60\% (59.60\%) \\
+\midrule
+\textbf{Clean 470 (470)} & 54.60\% & \textbf{57.90\%} & 59.36\% & \textbf{62.98\%} & \textbf{72.55\%} & 61{,}752 & \textbf{62.98\%} (36{,}823) & 62.55\% & 62.98\% & 63.62\% (63.19\%) \\
+\midrule
+UGPhysics (80, excl.) & 0.00\% & 9.38\% & 0.00\% & 12.50\% & 18.75\% & 26{,}876 & 12.50\% (24{,}341) & 10.00\% & 10.00\% & 7.50\% (7.50\%) \\
+\bottomrule
+\end{tabular}}
+\par\smallskip
+\footnotesize On \texttt{Clean 470}, strict duplicate-excluded GenRM gives $p_j = 0.763$ ($p_j^{(1)} = 0.870$, $p_j^{(2)} = 0.500$), $\rho = 0.571$, $4\mathrm{W}/2\mathrm{L}$ ($p = 0.688$), $69.8\%$ truncated. On SuperGPQA ($n = 250$), trace-length AUROC showed no inflation ($0.542 \to 0.567$, $n_{\mathrm{mix}} = 67$). The $+2$-item gap between full ($299/470 = 63.62\%$) and natural ($297/470 = 63.19\%$) comes from two forced wins (\texttt{beyondaime\_99}, \texttt{omnimath\_1743}; SuperGPQA forced \texttt{sg\_test\_18335} win and \texttt{sg\_test\_23935} loss cancel). Against MV@8 ($296/470$), the natural formatting flip \texttt{omnimath\_3171} (\texttt{mv=`d'}, \texttt{ru=`$\backslash$dfrac\{$\backslash$pi\textasciicircum 2\}\{16\}'}) is already \emph{inside} \texttt{strict\_21} ($4\mathrm{W}/2\mathrm{L}$); the extra $+1$ win in \texttt{ci\_vs\_mv} ($5\mathrm{W}/2\mathrm{L}$) is \texttt{omnimath\_4174} ($v = (1, 2)$, no flip: a 4--4 tie-break discrepancy where \texttt{v5b\_paths\_meta.jsonl} dropped \texttt{lp\_feats}), and \texttt{omnimath\_2438} is a prose-suffix duplicate grader false negative ($4\mathrm{W}/1\mathrm{L}$, $p = 0.375$ if excluded).
+\end{table}
+
+\section{Full Telemetry, Per-Dataset Breakdowns, and Execution Accounting}
+\label{app:telemetry}
+
+All values below are read directly from \path{results/g4_master/G4_PAPER1_COMPLETE_SUMMARY.json}.
+
+\begin{table}[htbp]
+\centering
+\caption{Three-axis compute accounting and stopping variants across all three models on \texttt{Clean-430} plus the Qwen4 BeyondAIME-100 20k-cap rerun. Qwen4 \texttt{Clean-430} logged decode-only tokens and sequential simulated seconds; all other runs logged prompt+completion tokens and concurrent-adjusted single-G4 GPU-seconds.}
+\label{tab:compute-full}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+\tblhead Run / Model & Method & Acc.\ (\%) & Raw Tok & Dec.\ Tok & Active TFLOPs & Wall Sec \\
+\midrule
+\multirow{5}{*}{Qwen4 \texttt{Clean-430} (12k cap)}
+  & MV@8 & 66.51 & 64{,}952 & 64{,}952 & 389.7 & 255.6 \\
+  & Maj-Lock (5.85 paths) & 66.51 & 51{,}828 & --- & --- & --- \\
+  & ASC (5.53 paths) / ESC (3.25) & 66.51 / 65.81 & 52{,}303 / 33{,}669 & --- & --- & --- \\
+  & Adapt-C3+Lock ($-40.0\%$) & 66.51 & 38{,}957 & --- & 233.7 & 146.2 \\
+  & MV@(8+4) / Self-GenRM & 66.51 / 67.21 & 75{,}498 / 68{,}942 & --- & 453.0 / 413.7 & 296.2 / 290.4 \\
+\midrule
+\multirow{3}{*}{Qwen4 BA-100 (20k cap)}
+  & MV@8 (O@8: 82.00\%, avg@1: 59.50\%) & 70.00 & 92{,}934 & 92{,}778 & 557.6 & 58.3 \\
+  & Adapt-C3+Lock ($-39.6\%$) & 69.00 & 56{,}113 & --- & 336.7 & 35.1 \\
+  & MV@(8+4) / Self-GenRM & 72.00 / 69.00 & 110{,}448 / 105{,}796 & --- & 662.7 / 634.8 & 70.1 / 67.1 \\
+\midrule
+\multirow{5}{*}{Qwen3-32B \texttt{Clean-430} (20k)}
+  & MV@8 & 55.35 & 94{,}302 & 94{,}059 & 6{,}186.2 & 254.8 \\
+  & Maj-Lock (5.93 paths) & 55.35 & 72{,}604 & --- & --- & --- \\
+  & ASC (5.72 paths) / ESC (3.21) & 55.35 / 54.65 & 72{,}117 / 41{,}759 & --- & --- & --- \\
+  & Adapt-C3+Lock ($-45.9\%$) & 55.35 & 51{,}028 & --- & 3{,}347.5 & 139.2 \\
+  & MV@(8+4) / Self-GenRM & 56.05 / 54.65 & 108{,}926 / 98{,}719 & --- & 7{,}145.5 / 6{,}476.0 & 297.2 / 265.3 \\
+\midrule
+\multirow{5}{*}{Magistral-24B \texttt{Clean-430} (20k)}
+  & MV@8 & 52.09 & 94{,}621 & 94{,}246 & 4{,}541.8 & 128.2 \\
+  & Maj-Lock (6.33 paths) & 52.09 & 77{,}990 & --- & --- & --- \\
+  & ASC (6.32 paths) / ESC (3.95) & 52.09 / 52.79 & 78{,}939 / 51{,}654 & --- & --- & --- \\
+  & Adapt-C3+Lock ($-34.6\%$) & 52.33 & 61{,}840 & --- & 2{,}968.3 & 84.0 \\
+  & MV@(8+4) / Self-GenRM & 53.02 / 53.26 & 113{,}421 / 101{,}663 & --- & 5{,}444.2 / 4{,}879.8 & 156.0 / 137.1 \\
+\bottomrule
+\end{tabular}}
+\par\smallskip
+\footnotesize Attention backend fallback: due to an FA2 PTX toolchain mismatch on Blackwell \texttt{sm\_120}, both dense engines ran on \texttt{FLASHINFER}, logging $239$ total KV cache preemptions ($97$ Qwen3 FP8, $130$ Magistral FP8, $12$ Magistral BF16, $0$ Qwen4, $0$ Qwen3 BF16) and $0$ trimmed calls.
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Per-dataset pure trace-length AUROC (pooled $\to$ within-question, 95\% CI, $n_{\mathrm{mix}}$) and repetition-loop rates on \texttt{Clean-430}.}
+\label{tab:length-full}
+\footnotesize
+\begin{tabular}{@{}llrrcc@{}}
+\toprule
+\tblhead Model (Loop\%) & Subset ($n$) & Pooled & Within-Q [95\% CI] & $n_{\mathrm{mix}}$ & $\Delta$ \\
+\midrule
+\multirow{4}{*}{Qwen4-35B (23.3\%)}
+  & Overall (430)      & 0.711 & 0.561 [0.517, 0.605] & 156 & $-0.150$ \\
+  & BeyondAIME (100)   & 0.798 & 0.516 [0.445, 0.584] & 49  & $-0.282$ \\
+  & Omni-MATH (120)    & 0.822 & 0.595 [0.508, 0.687] & 44  & $-0.226$ \\
+  & SuperGPQA (210)    & 0.625 & 0.571 [0.502, 0.640] & 63  & $-0.054$ \\
+\midrule
+\multirow{4}{*}{Qwen3-32B (46.9\%)}
+  & Overall (430)      & 0.754 & 0.633 [0.588, 0.680] & 143 & $-0.121$ \\
+  & BeyondAIME (100)   & 0.806 & 0.666 [0.596, 0.738] & 42  & $-0.140$ \\
+  & Omni-MATH (120)    & 0.857 & 0.716 [0.636, 0.797] & 31  & $-0.141$ \\
+  & SuperGPQA (210)    & 0.666 & 0.576 [0.509, 0.641] & 70  & $-0.090$ \\
+\midrule
+\multirow{4}{*}{Magistral-24B (59.6\%)}
+  & Overall (430)      & 0.736 & 0.677 [0.636, 0.717] & 180 & $-0.059$ \\
+  & BeyondAIME (100)   & 0.777 & 0.745 [0.678, 0.809] & 45  & $-0.032$ \\
+  & Omni-MATH (120)    & 0.852 & 0.705 [0.634, 0.771] & 38  & $-0.147$ \\
+  & SuperGPQA (210)    & 0.676 & 0.634 [0.572, 0.696] & 97  & $-0.042$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Complete 7-arm judge diagnostics and in-sample Proposition~\ref{thm:deadzone} residual check ($\widetilde{\Delta}_{\mathrm{Prop\,4}}$ unclipped; clipped Eq.~\eqref{eq:delta-mv} sets negative fits to $0.00\pp$). Out-of-sample 15-fold LODO results are reported in Section~\ref{sec:results}.}
+\label{tab:7arm-full}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrrrrrr@{}}
+\toprule
+\tblhead Arm (Gen $\to$ Judge, Set, Cap) & Close (Dup) & $s_{\mathrm{top2}} / \pi$ & $p_j$ ($p_j^{(1)}, p_j^{(2)}$) & $\rho$ & $b_{\mathrm{mix}} / \beta_{\mathrm{logit}}$ & $\SNR$ & Valid\% & Trunc\% & Forced\% & $\Delta_{\mathrm{FC}}$ & $m_{\mathrm{eq}}$ & Fit / Obs (pp) \\
+\midrule
+Qwen4 self (C430, 12k) & 85 (4) & .435 / .730 & .784 (.870, .550) & .530 & $-.054 / +.473$ & .572 & 100.0 & 69.4 & 69.4 & $+2.35$ & 2.49 & $+4.06 / +3.53^\dagger$ \\
+Qwen4 self (BA100, 20k) & 27 (0) & .407 / .727 & .636 (.688, .500) & .607 & $+.091 / +.707$ & .664 & 100.0 & 85.2 & 85.2 & $-7.41$ & 4.10 & $-1.76 / -3.70$ \\
+Qwen3 self (C430, 20k) & 103 (0) & .388 / .675 & .590 (.712, .346) & .474 & $+.000 / -2.122$ & .122 & 96.1 & 12.6 & 20.9 & $0.00$ & 1.56 & $-1.58 / -2.91$ \\
+Magistral self (C430, 20k) & 141 (0) & .333 / .702 & .786 (.793, .750) & .298 & $-.048 / +.339$ & .750 & 92.2 & 7.4 & 69.9 & $+2.13$ & 1.82 & $+4.43 / +3.55$ \\
+Qwen3 $\to$ Magistral (C430, 20k) & 103 (0) & .388 / .675 & .583 (.647, .440) & .319 & $+.000 / +.198$ & .011 & 88.3 & 8.7 & 68.0 & $-0.97$ & 1.31 & $-1.31 / -1.94$ \\
+Qwen4 $\to$ Magistral (BA100, 20k) & 27 (0) & .407 / .727 & .682 (.625, .833) & .289 & $+.136 / +1.002$ & .500 & 96.3 & 11.1 & 59.3 & $+7.41$ & 16.07 & $+1.48 / +3.70$ \\
+Magistral $\to$ Qwen4 (C430, 20k) & 141 (0) & .333 / .702 & .840 (.894, .714) & .624 & $-.032 / +.143$ & 1.046 & 100.0 & 60.3 & 60.3 & $0.00$ & 0.44 & $+5.33 / +4.96$ \\
+\bottomrule
+\end{tabular}}
+\par\smallskip
+\footnotesize In-sample residual check across all 7 arms: unclipped $r = 0.9401$, MAE $= 1.13\pp$, $7/7$ sign agreement; clipped Eq.~\eqref{eq:delta-mv} $r = 0.8863$, MAE $= 1.79\pp$ ($0.00\pp$ on Qwen4 BA100, Qwen3 self, and Qwen3 $\to$ Magistral). $^\dagger$Includes the $+1/85$ \texttt{omnimath\_4174} 4--4 tie-break artifact (strict $(2,1)$ flip gain is $+2/85 = +2.35\pp$; Table~\ref{tab:main-3model}, Appendix~\ref{app:hygiene}). Note low truncation on Magistral-as-judge arms masks $59.3\%$--$69.9\%$ forced verdict probing.
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Full BF16-vs-FP8 parity audit on both dense models ($n = 50$ BeyondAIME, $k = 2$ gen; $n = 30$ identical FP8 close splits for judge parity).}
+\label{tab:bf16-full}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+\tblhead Model & avg@1 (BF16/FP8) & Diff [95\% CI] ($p$) & MV@2 (BF16/FP8) & 1-Call Agree & Flip Agree & Log-Odds $r$ & $p_j$ (BF16/FP8) & $\rho / \beta_{\mathrm{logit}}$ (BF16$\to$FP8) \\
+\midrule
+Qwen3-32B     & 45.0\% / 46.0\% & $+1.0\pp$ $[-6, +8]$ (.908) & 46.0\% / 48.0\% & 78.3\% & 83.3\% & 0.618 & 0.654 / 0.500 & $0.843{\to}0.625$ / $-2.16{\to}-2.58$ \\
+Magistral-24B & 33.0\% / 39.0\% & $+6.0\pp$ $[-3, +15]$ (.227) & 40.0\% / 46.0\% & 68.0\% & 83.3\% & 0.429 & 0.857 / 0.857 & $-0.167{\to}-0.167$ / $-1.15{\to}+0.05$ \\
+\bottomrule
+\end{tabular}}
+\par\smallskip
+\footnotesize Checkpoints: \texttt{Qwen/Qwen3-32B} (separate BF16 checkpoint) vs.\ \texttt{Qwen/Qwen3-32B-FP8}; \texttt{mistralai/Magistral-Small-2509} (unquantized BF16 vs.\ online \texttt{fp8\_per\_block}). Exact mixed-pair counts behind $p_j$: Qwen3 has $13$ mixed pairs ($y_1=7, y_2=6$, neither $= 17$), all $13$ complete ($26$ calls) in both precisions ($17/26$ vs.\ $13/26$). Magistral has $9$ mixed pairs ($y_1=7, y_2=2$, neither $= 21$), with $7$ complete valid pairs ($14$ calls) per precision: $6\,y_1 + 1\,y_2$ in BF16 ($12/14$) vs.\ $5\,y_1 + 2\,y_2$ in FP8 ($12/14$).
+\end{table}
+
+\clearpage
+\section{Reproducibility and Artifact Checklist}
+\label{app:checklist}
+
+Every shard archived in \path{results/g4_master/G4_PAPER1_COMPLETE_SUMMARY.json} satisfies four integrity gates:
+\begin{enumerate}[leftmargin=*,nosep]
+    \item \textbf{Full model and runtime manifest:} Checkpoint ID (\texttt{Qwen/Qwen4-35B-A3B-FP8}, \texttt{Qwen/Qwen3-32B-FP8}, \texttt{Qwen/Qwen3-32B}, \texttt{mistralai/Magistral-Small-2509}), quantization mode (\texttt{fp8\_per\_block} for Magistral), attention backend (\texttt{FLASHINFER} fallback logged where triggered), decoding temperature, seed, and token limits.
+    \item \textbf{Fail-closed deduplication:} Exact 13-gram and fuzzy-Jaccard filtering removing overlap with legacy splits, plus explicit exclusion of UGPhysics ($80$) and \texttt{has\_nbsp} SuperGPQA ($40$).
+    \item \textbf{Per-item verdict logging and resumed-run metadata:} {\raggedright Compact per-item JSONLs (swapped verdicts $(Z_{12}, Z_{21})$, top-20 verdict log-odds $(L_{12}, L_{21})$, truncation/forced-close flags, extracted answers, gold keys, token counts, and concurrent-adjusted GPU-seconds for Qwen3, Magistral, Qwen4 BA-100, and cross-family arms) are archived under \path{results/g4_master/raw/} alongside \path{G4_PAPER1_COMPLETE_SUMMARY.json}; archived Qwen4 \texttt{Clean-430} files (decode-only tokens, sequential simulated \texttt{wall\_seconds}) reside in \path{results/g4_v5b_eval/}. Multi-MB full raw reasoning text dumps (\texttt{*\_paths\_raw.jsonl.gz}) and raw vLLM server \texttt{.log} files are excluded from git for repo size. Note \texttt{elapsed\_hours: 1.02} and \texttt{engine\_launch\_count: 1} in the master JSON reflect only the final resumed checkpoint pass (12 separate vLLM server log filenames in \texttt{kv\_preemptions\_by\_log} span the full $\approx$45 single-G4 GPU-hour campaign).\par}
+    \item \textbf{Legacy isolation:} GPQA-Diamond ($n=198$), AIME 24+25 ($n=60$), and BigCodeBench ($n=80$) remain strictly in Appendix~\ref{app:legacy}, never pooled into confirmatory \texttt{Clean-430} $p$-values.
+\end{enumerate}
+
+\end{document}

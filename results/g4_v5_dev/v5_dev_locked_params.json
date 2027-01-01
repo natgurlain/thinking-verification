@@ -1,0 +1,620 @@
+{
+  "source_run": "v5_dev",
+  "max_think_tokens": 32768,
+  "close_split_margin": 2,
+  "selected_genrm_variant": "none",
+  "locked_alpha": 0.0,
+  "split_priors": {
+    "4-3": {
+      "n": 1,
+      "acc": 0.6545454545454545,
+      "margin": 1
+    },
+    "4-4": {
+      "n": 5,
+      "acc": 0.5,
+      "margin": 0
+    },
+    "2-2-multi": {
+      "n": 3,
+      "acc": 0.5,
+      "margin": 0
+    },
+    "5-3": {
+      "n": 16,
+      "acc": 0.5769230769230769,
+      "margin": 2
+    },
+    "4-2-multi": {
+      "n": 3,
+      "acc": 0.6153846153846154,
+      "margin": 2
+    },
+    "3-3-multi": {
+      "n": 1,
+      "acc": 0.5,
+      "margin": 0
+    },
+    "4-3-multi": {
+      "n": 6,
+      "acc": 0.6375,
+      "margin": 1
+    },
+    "1-1-multi": {
+      "n": 3,
+      "acc": 0.5,
+      "margin": 0
+    },
+    "3-1-multi": {
+      "n": 2,
+      "acc": 0.75,
+      "margin": 2
+    },
+    "3-2-multi": {
+      "n": 3,
+      "acc": 0.6307692307692307,
+      "margin": 1
+    }
+  },
+  "iso_token_summary": {
+    "full": {
+      "n": 400,
+      "cap": 32768,
+      "mv_acc": 0.7425,
+      "mv_avg_tokens": 28703.4,
+      "gated_oof_acc": 0.76,
+      "gated_avg_tokens": 30005.3325,
+      "extra_tok_pct": 4.535812830535751,
+      "ci_vs_mv": {
+        "diff": 0.0175,
+        "ci_lo": 0.0025,
+        "ci_hi": 0.035,
+        "n10": 9,
+        "n01": 2,
+        "mcnemar_p": 0.0654296875
+      },
+      "iso_token_beats_mv_k": true,
+      "iso_token_ref": {
+        "m": 8,
+        "acc": 0.7425,
+        "avg_tokens": 28703.4
+      }
+    },
+    "diff": {
+      "n": 400,
+      "cap": 32768,
+      "mv_acc": 0.7425,
+      "mv_avg_tokens": 28703.4,
+      "gated_oof_acc": 0.7525,
+      "gated_avg_tokens": 29931.3625,
+      "extra_tok_pct": 4.27810816837029,
+      "ci_vs_mv": {
+        "diff": 0.01,
+        "ci_lo": -0.005,
+        "ci_hi": 0.025,
+        "n10": 7,
+        "n01": 3,
+        "mcnemar_p": 0.34375
+      },
+      "iso_token_beats_mv_k": true,
+      "iso_token_ref": {
+        "m": 8,
+        "acc": 0.7425,
+        "avg_tokens": 28703.4
+      }
+    }
+  },
+  "genrm_summary": {
+    "overall": {
+      "full": {
+        "diagnostics": {
+          "n": 43,
+          "mixed_pairs": 32,
+          "valid_pair_rate": 1.0,
+          "forced_close_rate": 1.0,
+          "p_j": 0.84375,
+          "rho": 0.30261376633440124,
+          "pos_bias_b": 0.03488372093023251,
+          "m_equiv_mv": 1.8834526149042967,
+          "both_agree_overturn": 16,
+          "overturn_wins": 9,
+          "overturn_losses": 2
+        },
+        "bayes_oof": {
+          "n": 43,
+          "mv_acc": 0.4883720930232558,
+          "oof_acc": 0.6511627906976745,
+          "fold_alphas": [
+            0.15,
+            0.15,
+            0.15,
+            0.15,
+            0.15
+          ],
+          "locked_alpha": 0.15,
+          "ci_vs_mv": {
+            "diff": 0.16279069767441862,
+            "ci_lo": 0.023255813953488372,
+            "ci_hi": 0.3023255813953488,
+            "n10": 9,
+            "n01": 2,
+            "mcnemar_p": 0.0654296875
+          },
+          "verdict": "NO_GO",
+          "valid_pair_rate": 1.0,
+          "locked_split_priors": {
+            "4-3": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            },
+            "4-4": {
+              "n": 5,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "2-2-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "5-3": {
+              "n": 16,
+              "acc": 0.5769230769230769,
+              "margin": 2
+            },
+            "4-2-multi": {
+              "n": 3,
+              "acc": 0.6153846153846154,
+              "margin": 2
+            },
+            "3-3-multi": {
+              "n": 1,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "4-3-multi": {
+              "n": 6,
+              "acc": 0.6375,
+              "margin": 1
+            },
+            "1-1-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "3-1-multi": {
+              "n": 2,
+              "acc": 0.75,
+              "margin": 2
+            },
+            "3-2-multi": {
+              "n": 3,
+              "acc": 0.6307692307692307,
+              "margin": 1
+            }
+          },
+          "gate_reasons": [
+            "mcnemar_p=0.0654 >= 0.01"
+          ]
+        }
+      },
+      "diff": {
+        "diagnostics": {
+          "n": 43,
+          "mixed_pairs": 32,
+          "valid_pair_rate": 1.0,
+          "forced_close_rate": 1.0,
+          "p_j": 0.78125,
+          "rho": 0.2773500981126145,
+          "pos_bias_b": 0.06976744186046513,
+          "m_equiv_mv": 1.7764432346756975,
+          "both_agree_overturn": 11,
+          "overturn_wins": 6,
+          "overturn_losses": 2
+        },
+        "bayes_oof": {
+          "n": 43,
+          "mv_acc": 0.4883720930232558,
+          "oof_acc": 0.5813953488372093,
+          "fold_alphas": [
+            1.0,
+            0.15,
+            0.15,
+            1.5,
+            1.5
+          ],
+          "locked_alpha": 1.5,
+          "ci_vs_mv": {
+            "diff": 0.09302325581395349,
+            "ci_lo": -0.046511627906976744,
+            "ci_hi": 0.23255813953488372,
+            "n10": 7,
+            "n01": 3,
+            "mcnemar_p": 0.34375
+          },
+          "verdict": "NO_GO",
+          "valid_pair_rate": 1.0,
+          "locked_split_priors": {
+            "4-3": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            },
+            "4-4": {
+              "n": 5,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "2-2-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "5-3": {
+              "n": 16,
+              "acc": 0.5769230769230769,
+              "margin": 2
+            },
+            "4-2-multi": {
+              "n": 3,
+              "acc": 0.6153846153846154,
+              "margin": 2
+            },
+            "3-3-multi": {
+              "n": 1,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "4-3-multi": {
+              "n": 6,
+              "acc": 0.6375,
+              "margin": 1
+            },
+            "1-1-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "3-1-multi": {
+              "n": 2,
+              "acc": 0.75,
+              "margin": 2
+            },
+            "3-2-multi": {
+              "n": 3,
+              "acc": 0.6307692307692307,
+              "margin": 1
+            }
+          },
+          "gate_reasons": [
+            "ci_lo=-0.0465 <= 0.0",
+            "mcnemar_p=0.3438 >= 0.01"
+          ]
+        }
+      }
+    },
+    "math_l5": {
+      "full": {
+        "diagnostics": {
+          "n": 16,
+          "mixed_pairs": 8,
+          "valid_pair_rate": 1.0,
+          "forced_close_rate": 1.0,
+          "p_j": 0.875,
+          "rho": 1.0,
+          "pos_bias_b": 0.03125,
+          "m_equiv_mv": 2.2925100129801566,
+          "both_agree_overturn": 5,
+          "overturn_wins": 1,
+          "overturn_losses": 1
+        },
+        "bayes_oof": {
+          "n": 16,
+          "mv_acc": 0.4375,
+          "oof_acc": 0.4375,
+          "fold_alphas": [
+            0.15,
+            0.15,
+            0.0,
+            0.15,
+            0.15
+          ],
+          "locked_alpha": 0.15,
+          "ci_vs_mv": {
+            "diff": 0.0,
+            "ci_lo": 0.0,
+            "ci_hi": 0.0,
+            "n10": 0,
+            "n01": 0,
+            "mcnemar_p": 1.0
+          },
+          "verdict": "NO_GO",
+          "valid_pair_rate": 1.0,
+          "locked_split_priors": {
+            "2-2-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "5-3": {
+              "n": 3,
+              "acc": 0.6923076923076923,
+              "margin": 2
+            },
+            "3-3-multi": {
+              "n": 1,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "4-2-multi": {
+              "n": 1,
+              "acc": 0.6363636363636364,
+              "margin": 2
+            },
+            "4-3-multi": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            },
+            "3-2-multi": {
+              "n": 2,
+              "acc": 0.6,
+              "margin": 1
+            },
+            "1-1-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "3-1-multi": {
+              "n": 2,
+              "acc": 0.75,
+              "margin": 2
+            }
+          },
+          "gate_reasons": [
+            "diff=+0.0000 <= +0.02",
+            "ci_lo=+0.0000 <= 0.0",
+            "mcnemar_p=1.0000 >= 0.01"
+          ]
+        }
+      },
+      "diff": {
+        "diagnostics": {
+          "n": 16,
+          "mixed_pairs": 8,
+          "valid_pair_rate": 1.0,
+          "forced_close_rate": 1.0,
+          "p_j": 0.9375,
+          "rho": null,
+          "pos_bias_b": 0.03125,
+          "m_equiv_mv": 2.294478868543166,
+          "both_agree_overturn": 3,
+          "overturn_wins": 0,
+          "overturn_losses": 0
+        },
+        "bayes_oof": {
+          "n": 16,
+          "mv_acc": 0.4375,
+          "oof_acc": 0.4375,
+          "fold_alphas": [
+            0.5,
+            0.75,
+            0.0,
+            0.75,
+            0.75
+          ],
+          "locked_alpha": 0.75,
+          "ci_vs_mv": {
+            "diff": 0.0,
+            "ci_lo": 0.0,
+            "ci_hi": 0.0,
+            "n10": 0,
+            "n01": 0,
+            "mcnemar_p": 1.0
+          },
+          "verdict": "NO_GO",
+          "valid_pair_rate": 1.0,
+          "locked_split_priors": {
+            "2-2-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "5-3": {
+              "n": 3,
+              "acc": 0.6923076923076923,
+              "margin": 2
+            },
+            "3-3-multi": {
+              "n": 1,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "4-2-multi": {
+              "n": 1,
+              "acc": 0.6363636363636364,
+              "margin": 2
+            },
+            "4-3-multi": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            },
+            "3-2-multi": {
+              "n": 2,
+              "acc": 0.6,
+              "margin": 1
+            },
+            "1-1-multi": {
+              "n": 3,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "3-1-multi": {
+              "n": 2,
+              "acc": 0.75,
+              "margin": 2
+            }
+          },
+          "gate_reasons": [
+            "diff=+0.0000 <= +0.02",
+            "ci_lo=+0.0000 <= 0.0",
+            "mcnemar_p=1.0000 >= 0.01"
+          ]
+        }
+      }
+    },
+    "supergpqa_hard": {
+      "full": {
+        "diagnostics": {
+          "n": 27,
+          "mixed_pairs": 24,
+          "valid_pair_rate": 1.0,
+          "forced_close_rate": 1.0,
+          "p_j": 0.8333333333333333,
+          "rho": 0.116335010149423,
+          "pos_bias_b": 0.03703703703703709,
+          "m_equiv_mv": 1.8308774686618334,
+          "both_agree_overturn": 11,
+          "overturn_wins": 8,
+          "overturn_losses": 1
+        },
+        "bayes_oof": {
+          "n": 27,
+          "mv_acc": 0.5185185185185185,
+          "oof_acc": 0.5925925925925926,
+          "fold_alphas": [
+            0.15,
+            0.15,
+            0.15,
+            0.15,
+            0.15
+          ],
+          "locked_alpha": 0.15,
+          "ci_vs_mv": {
+            "diff": 0.07407407407407407,
+            "ci_lo": -0.14814814814814814,
+            "ci_hi": 0.2962962962962963,
+            "n10": 6,
+            "n01": 4,
+            "mcnemar_p": 0.75390625
+          },
+          "verdict": "NO_GO",
+          "valid_pair_rate": 1.0,
+          "locked_split_priors": {
+            "4-3": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            },
+            "4-4": {
+              "n": 5,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "5-3": {
+              "n": 13,
+              "acc": 0.5652173913043478,
+              "margin": 2
+            },
+            "4-2-multi": {
+              "n": 2,
+              "acc": 0.6666666666666666,
+              "margin": 2
+            },
+            "4-3-multi": {
+              "n": 5,
+              "acc": 0.6133333333333333,
+              "margin": 1
+            },
+            "3-2-multi": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            }
+          },
+          "gate_reasons": [
+            "ci_lo=-0.1481 <= 0.0",
+            "mcnemar_p=0.7539 >= 0.01"
+          ]
+        }
+      },
+      "diff": {
+        "diagnostics": {
+          "n": 27,
+          "mixed_pairs": 24,
+          "valid_pair_rate": 1.0,
+          "forced_close_rate": 1.0,
+          "p_j": 0.7291666666666667,
+          "rho": 0.2646280620124818,
+          "pos_bias_b": 0.09259259259259256,
+          "m_equiv_mv": 1.7098613825016453,
+          "both_agree_overturn": 8,
+          "overturn_wins": 6,
+          "overturn_losses": 2
+        },
+        "bayes_oof": {
+          "n": 27,
+          "mv_acc": 0.5185185185185185,
+          "oof_acc": 0.6666666666666666,
+          "fold_alphas": [
+            0.15,
+            0.15,
+            1.5,
+            0.15,
+            0.5
+          ],
+          "locked_alpha": 1.5,
+          "ci_vs_mv": {
+            "diff": 0.14814814814814814,
+            "ci_lo": -0.07407407407407407,
+            "ci_hi": 0.37037037037037035,
+            "n10": 7,
+            "n01": 3,
+            "mcnemar_p": 0.34375
+          },
+          "verdict": "NO_GO",
+          "valid_pair_rate": 1.0,
+          "locked_split_priors": {
+            "4-3": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            },
+            "4-4": {
+              "n": 5,
+              "acc": 0.5,
+              "margin": 0
+            },
+            "5-3": {
+              "n": 13,
+              "acc": 0.5652173913043478,
+              "margin": 2
+            },
+            "4-2-multi": {
+              "n": 2,
+              "acc": 0.6666666666666666,
+              "margin": 2
+            },
+            "4-3-multi": {
+              "n": 5,
+              "acc": 0.6133333333333333,
+              "margin": 1
+            },
+            "3-2-multi": {
+              "n": 1,
+              "acc": 0.6545454545454545,
+              "margin": 1
+            }
+          },
+          "gate_reasons": [
+            "ci_lo=-0.0741 <= 0.0",
+            "mcnemar_p=0.3438 >= 0.01"
+          ]
+        }
+      }
+    }
+  }
+}
